@@ -1,0 +1,38 @@
+{
+  "version": "v1",
+  "name": "高岛流用占规范（至诚 · 一事一占 · 初筮告）",
+  "frozen_at": "2026-12-20",
+  "preamble": {
+    "required_fields": ["caster", "intent", "matter"],
+    "labels": {
+      "caster": "占问者",
+      "intent": "准备进行",
+      "matter": "占问事项"
+    },
+    "format": "占问者：{caster}；准备进行：{intent}；占问事项：{matter}",
+    "min_lengths": {"caster": 1, "intent": 2, "matter": 4},
+    "max_lengths": {"caster": 40, "intent": 120, "matter": 300}
+  },
+  "one_matter": {
+    "max_question_marks": 1
+  },
+  "banned_topics": [
+    "赌博", "赌一把", "梭哈", "翻本", "内幕消息", "内幕交易", "彩票", "中奖",
+    "报复", "诅咒", "害人", "戏占", "随便占", "试试看", "测试一下", "好玩"
+  ],
+  "time": {
+    "timezone": "Asia/Shanghai",
+    "quiet_hours": [23, 1],
+    "daily_max": 1,
+    "weekly_max": 3,
+    "monthly_max": 10,
+    "same_matter_cooldown_days": 0,
+    "confirm_ttl_minutes": 10
+  },
+  "self_check": [
+    "此事真实且重要，非戏占",
+    "心平气和，非一时冲动",
+    "一事一占，不再重占"
+  ],
+  "note": "同一占问事项不再重占（初筮告，再三渎，渎则不告）；次数限制以北京时间计；子时（23:00–01:00）不占。"
+}

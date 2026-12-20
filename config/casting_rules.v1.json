@@ -1,0 +1,71 @@
+{
+  "version": "v1",
+  "name": "高岛流略筮法（三变筮法）",
+  "frozen_at": "2026-12-20",
+  "source": "三变筮法（新井白蛾《易学小筌》系，高岛吞象常用）；步骤参照龍峰堂 2026 说明 https://ryuho-do.com/zeichiku-rikka/",
+  "sticks_total": 50,
+  "taiji_removed": 1,
+  "sticks_used": 49,
+  "split_rule": "每变将 49 签随机分左右两束（左 1..48，右 = 49 - 左），只数左束：余数 = 左束本数 % divisor（余 0 取 divisor）",
+  "steps": [
+    {"order": 1, "target": "upper", "label": "上卦", "divisor": 8, "zero_as": 8},
+    {"order": 2, "target": "lower", "label": "下卦", "divisor": 8, "zero_as": 8},
+    {"order": 3, "target": "moving_line", "label": "变爻", "divisor": 6, "zero_as": 6}
+  ],
+  "trigram_map": {
+    "1": "乾",
+    "2": "兑",
+    "3": "离",
+    "4": "震",
+    "5": "巽",
+    "6": "坎",
+    "7": "艮",
+    "8": "坤"
+  },
+  "moving_line_map": {
+    "1": "初爻",
+    "2": "二爻",
+    "3": "三爻",
+    "4": "四爻",
+    "5": "五爻",
+    "6": "上爻"
+  },
+  "fixed_vectors": [
+    {
+      "id": "v1",
+      "left_counts": [8, 16, 6],
+      "expect": {
+        "upper": 8,
+        "lower": 8,
+        "moving_line": 6,
+        "ben_gua": "坤为地",
+        "change_gua": "山地剥",
+        "moving_line_title": "上六"
+      }
+    },
+    {
+      "id": "v2",
+      "left_counts": [7, 13, 4],
+      "expect": {
+        "upper": 7,
+        "lower": 5,
+        "moving_line": 4,
+        "ben_gua": "山风蛊",
+        "change_gua": "火风鼎",
+        "moving_line_title": "六四"
+      }
+    },
+    {
+      "id": "v3",
+      "left_counts": [1, 48, 1],
+      "expect": {
+        "upper": 1,
+        "lower": 8,
+        "moving_line": 1,
+        "ben_gua": "天地否",
+        "change_gua": "天雷无妄",
+        "moving_line_title": "初六"
+      }
+    }
+  ]
+}

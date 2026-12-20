@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "purpose": "default",
+  "project": "YiDuan",
+  "temperature": 0.35,
+  "max_tokens": 2048,
+  "timeout_seconds": 90,
+  "prompt_version": "yiduan-interpret-v2",
+  "endpoint_env": "YIDUAN_AISERVICE_URL",
+  "default_endpoint": "http://127.0.0.1:5010"
+}

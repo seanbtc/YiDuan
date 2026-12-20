@@ -1,0 +1,12 @@
+# local env / secrets (never commit)
+.env
+
+# runtime state
+runtime/
+data/records*.jsonl
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

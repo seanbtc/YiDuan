@@ -1,0 +1,260 @@
+"""AIService 解读层（可选；失败自动降级为模板卡）。
+
+- 调用 `AIService` 的 `/v1/chat`（经 `AIService/client.py` 的 AIClient）。
+- 输出严格 JSON 白名单校验 + 禁词/越界检查；任何不合规都回退（不展示 AI 文本）。
+- 本模块只负责“解释卦象”，不提供任何交易指令。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+INVESTMENT_ROOT = BASE_DIR.parent
+DEFAULT_AI_CONFIG = BASE_DIR / "config" / "ai.json"
+
+ALLOWED_TENDENCIES = ("利", "不利", "宜守", "宜进", "中性")
+ALLOWED_KEYS = {
+    "gua_xiang", "reading", "tendency", "key_points", "risks",
+    "reflection_questions", "discipline_checks", "citations",
+}
+REQUIRED_KEYS = {"gua_xiang", "reading", "tendency"}
+LIST_KEYS = ("key_points", "risks", "reflection_questions", "discipline_checks")
+
+# 禁止出现的“具体交易指令/承诺收益”表达（命中即拒绝整条 AI 输出）
+FORBIDDEN_PATTERNS = [
+    re.compile(r"(建议|立即|马上|直接|务必|果断)\s*(买入|卖出|做多|做空|开仓|平仓|加仓|减仓|抄底|追多|追空)"),
+    re.compile(r"(不要|别|切勿|切忌|避免|不宜|暂勿|停止)\s*(买入|卖出|做多|做空|开仓|平仓|加仓|减仓)"),
+    re.compile(r"(仓位|杠杆|止损价|止盈价|目标价|止损位|止盈位|买入价|卖出价)\s*(设|定|放|用|为|到|在|[:：])?\s*\d"),
+    re.compile(r"\d+(\.\d+)?\s*(倍杠杆|成仓位|%仓位)"),
+    re.compile(r"(保证|确保|承诺|包).{0,8}(收益|盈利|赚钱)"),
+    re.compile(r"(稳赚|必涨|必跌|稳赢|包赚)"),
+]
+
+SYSTEM_PROMPT = """你是一个周易卦象解读助手（高岛易断风格）。你只做「卦象 → 参考性解释」，不是投资顾问，也不是交易信号源。
+
+必须遵守的铁律：
+1. 不得输出任何具体交易指令或可执行参数：不写买入/卖出/做多/做空/开仓/平仓/加仓/减仓，不写具体仓位比例、杠杆倍数、具体价格/目标价/止损价/止盈价。
+2. 不得承诺或暗示收益（如稳赚、必涨、必跌、保证收益）。
+3. 不得编造《高岛易断》或《周易》原文。用户提供的「自录断辞」是唯一可引用的原文；引用必须来自用户给出的自录断辞条目，并在 citations 中原样摘录 quote。若没有自录断辞命中，必须在 reading 中说明「无自录断辞，仅按卦象象意作参考性解读」。
+4. tendency 只能是：利 / 不利 / 宜守 / 宜进 / 中性 之一。
+5. 「占前告」（占问者 / 准备进行 / 占问事项）是本次占问的唯一语境：不得更改占问者、事由或事项，不得把它扩展成别的问题，不得引入占问之外的其他事项；解读开头须先复述占前告（占问者 + 准备进行 + 占问事项），再解卦。
+6. 只做「卦象 → 参考性解读」，不预测具体价格/点位/时间，不建议追加、分散、对冲等操作；把结论落在「先想清楚自己的规则与退出条件」上。
+7. 只输出 JSON（不要 Markdown 围栏或多余文字），字段严格如下，不得增删字段：
+{
+  "gua_xiang": "对卦象的简述（本卦/之卦/动爻的象意）",
+  "reading": "针对问题的参考性解读（非投资建议）",
+  "tendency": "利|不利|宜守|宜进|中性",
+  "key_points": ["要点1", "要点2"],
+  "risks": ["风险提醒1", "风险提醒2"],
+  "reflection_questions": ["反思问题1", "反思问题2", "反思问题3"],
+  "discipline_checks": ["纪律检查项1", "纪律检查项2"],
+  "citations": [{"note_id": "n-xxxxxxxx", "quote": "自录断辞原文摘录"}]
+}
+"""
+
+
+def load_ai_config(path=None) -> dict:
+    p = Path(path) if path else DEFAULT_AI_CONFIG
+    cfg = json.loads(p.read_text(encoding="utf-8"))
+    cfg.setdefault("enabled", True)
+    cfg.setdefault("purpose", "default")
+    cfg.setdefault("project", "YiDuan")
+    cfg.setdefault("temperature", 0.35)
+    cfg.setdefault("max_tokens", 2048)
+    cfg.setdefault("timeout_seconds", 90)
+    cfg.setdefault("prompt_version", "yiduan-interpret-v2")
+    cfg.setdefault("endpoint_env", "YIDUAN_AISERVICE_URL")
+    cfg.setdefault("default_endpoint", "http://127.0.0.1:5010")
+    return cfg
+
+
+def resolve_endpoint(cfg: dict | None = None) -> str:
+    cfg = cfg or load_ai_config()
+    return (
+        os.getenv(cfg.get("endpoint_env") or "YIDUAN_AISERVICE_URL")
+        or os.getenv("AISERVICE_URL")
+        or cfg.get("default_endpoint")
+        or "http://127.0.0.1:5010"
+    )
+
+
+def health(cfg: dict | None = None, timeout: float = 3.0) -> dict:
+    """检查 AIService 是否可达；返回 {ok, endpoint, error?}。"""
+    import requests
+
+    cfg = cfg or load_ai_config()
+    endpoint = resolve_endpoint(cfg)
+    try:
+        resp = requests.get(f"{endpoint.rstrip('/')}/v1/health", timeout=timeout)
+        data = resp.json() if resp.status_code == 200 else None
+        ok = bool(isinstance(data, dict) and data.get("ok"))
+        return {"ok": ok, "endpoint": endpoint, "status": resp.status_code,
+                "error": "" if ok else str((data or {}).get("error") or f"HTTP {resp.status_code}")}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "endpoint": endpoint, "error": str(exc)}
+
+
+def _default_client(cfg: dict):
+    if str(INVESTMENT_ROOT) not in sys.path:
+        sys.path.insert(0, str(INVESTMENT_ROOT))
+    from AIService.client import AIClient  # noqa: PLC0415
+
+    return AIClient(endpoint=resolve_endpoint(cfg), timeout=float(cfg.get("timeout_seconds") or 90))
+
+
+def build_messages(question: str, template: dict, cast_result: dict, notes_hit: list[dict],
+                   now_text: str, caster: str = "", intent: str = "") -> list[dict]:
+    lines = []
+    lines.append(f"【当前时间】{now_text}")
+    lines.append(f"【占前告】占问者：{caster}；准备进行：{intent}")
+    lines.append(f"【占问事项】{question}")
+    lines.append(f"【模板】{template.get('label', '')}（提示：{template.get('hint', '')}）")
+    lines.append("【卦象】")
+    lines.append(
+        f"- 本卦：{cast_result['ben_gua']}（上卦/下卦见六爻）"
+        f"；六爻（下→上）：{''.join('阳' if x else '阴' for x in cast_result['ben_lines'])}"
+    )
+    lines.append(
+        f"- 动爻：{cast_result['moving_line_title']}（第{cast_result['moving_line']}爻）"
+    )
+    lines.append(f"- 之卦：{cast_result['change_gua']}")
+    lines.append(f"- 规则版本：{cast_result.get('rules_version', 'v1')}")
+    lines.append("【自录断辞】")
+    if notes_hit:
+        for n in notes_hit:
+            lines.append(f"- {n['note_id']}（{n.get('reason', '')}）原文：{n.get('text', '')}")
+    else:
+        lines.append("（无命中自录断辞）")
+    lines.append("【输出要求】只输出符合系统提示 JSON 结构的对象；不得给具体交易指令或收益承诺。")
+    user_text = "\n".join(lines)
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_text},
+    ]
+
+
+def prompt_hash(messages: list[dict]) -> str:
+    blob = json.dumps(messages, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def _norm_text(s: str) -> str:
+    return re.sub(r"\s+", "", str(s or ""))
+
+
+def validate_output(data, notes_hit: list[dict]) -> tuple[bool, str, dict | None]:
+    """校验 AI JSON 输出；返回 (ok, error, normalized_data)。"""
+    if not isinstance(data, dict):
+        return False, "AI 输出不是 JSON 对象", None
+    extra = set(data.keys()) - ALLOWED_KEYS
+    if extra:
+        return False, f"AI 输出含越界字段: {sorted(extra)}", None
+    missing = REQUIRED_KEYS - set(data.keys())
+    if missing:
+        return False, f"AI 输出缺少字段: {sorted(missing)}", None
+    for key in ("gua_xiang", "reading"):
+        if not isinstance(data.get(key), str) or not data[key].strip():
+            return False, f"字段 {key} 需为非空字符串", None
+    tendency = data.get("tendency")
+    if tendency not in ALLOWED_TENDENCIES:
+        return False, f"tendency 非法: {tendency!r}", None
+
+    out = {
+        "gua_xiang": data["gua_xiang"].strip(),
+        "reading": data["reading"].strip(),
+        "tendency": tendency,
+    }
+    for key in LIST_KEYS:
+        val = data.get(key, [])
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            return False, f"字段 {key} 需为字符串列表", None
+        out[key] = [x.strip() for x in val if x.strip()]
+
+    # citations 只能引用命中的自录断辞，且 quote 必须是原文子串
+    notes_by_id = {n["note_id"]: n.get("text", "") for n in notes_hit}
+    raw_cites = data.get("citations", [])
+    if not isinstance(raw_cites, list):
+        return False, "citations 需为列表", None
+    citations = []
+    for item in raw_cites:
+        if not isinstance(item, dict):
+            return False, "citations 元素需为对象", None
+        if set(item.keys()) - {"note_id", "quote"}:
+            return False, "citations 元素含越界字段", None
+        nid = str(item.get("note_id") or "").strip()
+        quote = str(item.get("quote") or "").strip()
+        if nid not in notes_by_id:
+            return False, f"citations 引用了不存在的自录断辞: {nid!r}", None
+        if not quote:
+            return False, "citations.quote 不能为空", None
+        if _norm_text(quote) not in _norm_text(notes_by_id[nid]):
+            return False, f"citations.quote 与自录断辞原文不符: {nid}", None
+        citations.append({"note_id": nid, "quote": quote})
+    out["citations"] = citations
+
+    # 禁词/越界表达检查（对所有文本字段）
+    joined = "\n".join(
+        [out["gua_xiang"], out["reading"]]
+        + [x for key in LIST_KEYS for x in out[key]]
+    )
+    for pat in FORBIDDEN_PATTERNS:
+        m = pat.search(joined)
+        if m:
+            return False, f"AI 输出含越界/交易指令表达: {m.group(0)!r}", None
+    return True, "", out
+
+
+def interpret(question: str, template: dict, cast_result: dict, notes_hit: list[dict],
+              client=None, ai_config: dict | None = None, now_text: str = "",
+              caster: str = "", intent: str = "") -> dict:
+    """调用 AIService 解读卦象。永不抛异常：失败返回 status != ok。"""
+    cfg = ai_config or load_ai_config()
+    from .notes import now_iso  # noqa: PLC0415
+
+    now_text = now_text or now_iso()
+    messages = build_messages(question, template, cast_result, notes_hit, now_text,
+                              caster=caster, intent=intent)
+    phash = prompt_hash(messages)
+    meta = {"model": None, "usage": None, "latency_ms": None, "prompt_hash": phash}
+
+    try:
+        cli = client if client is not None else _default_client(cfg)
+        started = time.monotonic()
+        resp = cli.chat(
+            messages,
+            purpose=cfg.get("purpose", "default"),
+            project=cfg.get("project", "YiDuan"),
+            temperature=cfg.get("temperature", 0.35),
+            max_tokens=cfg.get("max_tokens", 2048),
+            json_mode=True,
+        )
+        elapsed = int((time.monotonic() - started) * 1000)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "unavailable", "data": None, "error": f"AI 服务不可达: {exc}",
+                "raw": None, **meta}
+
+    if not isinstance(resp, dict) or not resp.get("ok"):
+        err = resp.get("error") if isinstance(resp, dict) else "响应格式错误"
+        return {"status": "unavailable", "data": None, "error": str(err),
+                "raw": (resp.get("content") if isinstance(resp, dict) else None), **meta}
+
+    meta.update({
+        "model": resp.get("model"),
+        "usage": resp.get("usage"),
+        "latency_ms": resp.get("latency_ms") or elapsed,
+    })
+    data = resp.get("json")
+    raw = resp.get("content")
+    if data is None:
+        return {"status": "invalid", "data": None, "error": "AI 响应缺少 JSON 字段",
+                "raw": raw, **meta}
+    ok, err, normalized = validate_output(data, notes_hit)
+    if not ok:
+        return {"status": "rejected", "data": None, "error": err, "raw": raw, **meta}
+    return {"status": "ok", "data": normalized, "error": "", "raw": raw, **meta}
