@@ -17,6 +17,8 @@ from pathlib import Path
 
 import requests
 
+from . import hexagram, modes
+
 BASE_DIR = Path(__file__).resolve().parents[1]
 INVESTMENT_ROOT = BASE_DIR.parent
 DEFAULT_AI_CONFIG = BASE_DIR / "config" / "ai.json"
@@ -29,26 +31,28 @@ ALLOWED_KEYS = {
 REQUIRED_KEYS = {"gua_xiang", "reading", "tendency"}
 LIST_KEYS = ("key_points", "risks", "reflection_questions", "discipline_checks")
 
-# 禁止出现的“具体交易指令/承诺收益”表达（命中即拒绝整条 AI 输出）
-FORBIDDEN_PATTERNS = [
+# 禁止表达：通用（结果承诺）+ 交易专属（具体指令/参数）；按模式 profile 选用
+COMMON_FORBIDDEN_PATTERNS = [
+    re.compile(r"(稳赚|必涨|必跌|稳赢|包赚|必胜|必定成功)"),
+    re.compile(r"(保证|确保|承诺)(收益|盈利|赚钱|成功|结果|考上|录取|通过|复合|和好)"),
+]
+TRADE_FORBIDDEN_PATTERNS = [
     re.compile(r"(建议|立即|马上|直接|务必|果断)\s*(买入|卖出|做多|做空|开仓|平仓|加仓|减仓|抄底|追多|追空)"),
     re.compile(r"(不要|别|切勿|切忌|避免|不宜|暂勿|停止)\s*(买入|卖出|做多|做空|开仓|平仓|加仓|减仓)"),
     re.compile(r"(仓位|杠杆|止损价|止盈价|目标价|止损位|止盈位|买入价|卖出价)\s*(设|定|放|用|为|到|在|[:：])?\s*\d"),
     re.compile(r"\d+(\.\d+)?\s*(倍杠杆|成仓位|%仓位)"),
-    re.compile(r"(保证|确保|承诺|包).{0,8}(收益|盈利|赚钱)"),
-    re.compile(r"(稳赚|必涨|必跌|稳赢|包赚)"),
 ]
+FORBIDDEN_PATTERNS = COMMON_FORBIDDEN_PATTERNS + TRADE_FORBIDDEN_PATTERNS  # 兼容旧引用
 
-SYSTEM_PROMPT = """你是一个周易卦象解读助手（高岛易断风格）。你只做「卦象 → 参考性解释」，不是投资顾问，也不是交易信号源。
+SYSTEM_PROMPT_BASE = """你是周易卦象解读助手（高岛易断风格）。你只做「卦象 → 参考性解释」，不替用户做决定，不是投资/法律/医疗等任何领域的专业顾问或信号源。
 
 必须遵守的铁律：
-1. 不得输出任何具体交易指令或可执行参数：不写买入/卖出/做多/做空/开仓/平仓/加仓/减仓，不写具体仓位比例、杠杆倍数、具体价格/目标价/止损价/止盈价。
-2. 不得承诺或暗示收益（如稳赚、必涨、必跌、保证收益）。
-3. 不得编造《高岛易断》或《周易》原文。用户提供的「自录断辞」是唯一可引用的原文；引用必须来自用户给出的自录断辞条目，并在 citations 中原样摘录 quote。若没有自录断辞命中，必须在 reading 中说明「无自录断辞，仅按卦象象意作参考性解读」。
-4. tendency 只能是：利 / 不利 / 宜守 / 宜进 / 中性 之一。
-5. 「占前告」（占问者 / 准备进行 / 占问事项）与可选的「现状」（事实摘要）是本次占问的唯一语境：不得更改占问者、事由、事项或现状，不得把它扩展成别的问题，不得引入占问之外的其他事项；解读开头须先复述占前告（占问者 + 准备进行 + 占问事项；若提供了现状，也须先如实复述现状），再解卦。
-   现状只作处境背景：不得根据账户数字/持仓/浮盈浮亏直接改写倾向，不得给出仓位、杠杆、止损价等交易参数或操作建议。
-6. 只做「卦象 → 参考性解读」，不预测具体价格/点位/时间，不建议追加、分散、对冲等操作；把结论落在「先想清楚自己的规则与退出条件」上。
+1. 不得承诺或暗示确定结果（如稳赚、必赚、必涨、必跌、必胜、保证收益、必定成功）。
+2. 不得编造《高岛易断》或《周易》原文。用户提供的「自录断辞」是唯一可引用的原文；引用必须来自用户给出的自录断辞条目，并在 citations 中原样摘录 quote。若没有自录断辞命中，必须在 reading 中说明「无自录断辞，仅按卦象象意作参考性解读」。
+3. tendency 只能是：利 / 不利 / 宜守 / 宜进 / 中性 之一。
+4. 「占前告」（占问者 / 准备进行 / 占问事项）与可选的「现状」（事实摘要）以及当前的「模式」是本次占问的唯一语境：不得更改占问者、事由、事项、现状或模式，不得把它扩展成别的问题，不得引入占问之外的其他事项；解读开头须先复述占前告（模式 + 占问者 + 准备进行 + 占问事项；若提供了现状，也须先如实复述现状），再解卦。
+5. 现状只作处境背景：不得根据账户数字/持仓/浮盈浮亏或处境事实直接改写倾向，不得替代用户做决定或给专业领域（投资、法律、医疗等）的结论性建议。
+6. 只做「卦象 → 参考性解读」，不预测具体价格、点位、日期、结果或概率；不编造客观事实。
 7. 描述本卦/之卦的卦象组成时，必须严格照抄输入中给出的「上卦/下卦（八卦名/符号/自然象）」，不得改写、臆测或替换卦名。
 8. 只输出 JSON（不要 Markdown 围栏或多余文字），字段严格如下，不得增删字段：
 {
@@ -62,6 +66,27 @@ SYSTEM_PROMPT = """你是一个周易卦象解读助手（高岛易断风格）�
   "citations": [{"note_id": "n-xxxxxxxx", "quote": "自录断辞原文摘录"}]
 }
 """
+SYSTEM_PROMPT = SYSTEM_PROMPT_BASE  # 兼容旧引用
+
+PROFILE_PROMPTS = {
+    "trading": """【当前模式：交易】只围绕时机、节奏、纪律、风险与退出条件作参考解读：
+- 不得输出任何具体交易指令或可执行参数：不写买入/卖出/做多/做空/开仓/平仓/加仓/减仓，不写具体仓位比例、杠杆倍数、价格/目标价/止损价/止盈价；
+- 不建议追加、分散、对冲等操作；把结论落在「先想清楚自己的规则与退出条件」上；""",
+    "general": """【当前模式：非交易（生活/事业/关系等）】按一般人事决疑作参考解读：
+- 不写具体交易指令、仓位、杠杆、止损价等交易参数（若问题偶涉交易，按交易模式边界处理）；
+- 不替用户做决定、不替代专业意见（医疗、法律、重大财务等）；不预测具体结果、时间或概率；
+- 把结论落在「先想清楚自己的目标、可承受的代价、他人的边界与下一步可执行的小行动」上；""",
+}
+
+
+def build_system_prompt(mode_info: dict) -> str:
+    profile = str(mode_info.get("profile") or "trading")
+    block = PROFILE_PROMPTS.get(profile, PROFILE_PROMPTS["trading"])
+    parts = [SYSTEM_PROMPT_BASE.rstrip(), "", block.rstrip()]
+    guidance = str(mode_info.get("prompt_guidance") or "").strip()
+    if guidance:
+        parts.append(f"- 模式要点（{mode_info.get('label')}）：{guidance}")
+    return "\n".join(parts)
 
 
 def load_ai_config(path=None) -> dict:
@@ -73,7 +98,7 @@ def load_ai_config(path=None) -> dict:
     cfg.setdefault("temperature", 0.35)
     cfg.setdefault("max_tokens", 2048)
     cfg.setdefault("timeout_seconds", 90)
-    cfg.setdefault("prompt_version", "yiduan-interpret-v4")
+    cfg.setdefault("prompt_version", "yiduan-interpret-v5")
     cfg.setdefault("endpoint_env", "YIDUAN_AISERVICE_URL")
     cfg.setdefault("default_endpoint", "http://127.0.0.1:5010")
     cfg.setdefault("provider", "aiservice")
@@ -142,9 +167,12 @@ def _default_client(cfg: dict):
 
 
 def build_messages(question: str, template: dict, cast_result: dict, notes_hit: list[dict],
-                   now_text: str, caster: str = "", intent: str = "", status: str = "") -> list[dict]:
+                   now_text: str, caster: str = "", intent: str = "", status: str = "",
+                   mode: str = "trade", modes_cfg: dict | None = None) -> list[dict]:
+    mode_info = modes.info(mode or modes.default_key(modes_cfg), modes_cfg)
     lines = []
     lines.append(f"【当前时间】{now_text}")
+    lines.append(f"【模式】{mode_info['label']}（{mode_info['key']}）")
     lines.append(f"【占前告】占问者：{caster}；准备进行：{intent}")
     lines.append(f"【占问事项】{question}")
     lines.append(f"【现状】{str(status or '').strip() or '（未填写）'}")
@@ -174,10 +202,10 @@ def build_messages(question: str, template: dict, cast_result: dict, notes_hit: 
             lines.append(f"- {n['note_id']}（{n.get('reason', '')}）原文：{n.get('text', '')}")
     else:
         lines.append("（无命中自录断辞）")
-    lines.append("【输出要求】只输出符合系统提示 JSON 结构的对象；不得给具体交易指令或收益承诺。")
+    lines.append("【输出要求】只输出符合系统提示 JSON 结构的对象；不得给具体交易指令、专业结论或结果承诺。")
     user_text = "\n".join(lines)
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": build_system_prompt(mode_info)},
         {"role": "user", "content": user_text},
     ]
 
@@ -191,8 +219,19 @@ def _norm_text(s: str) -> str:
     return re.sub(r"\s+", "", str(s or ""))
 
 
-def validate_output(data, notes_hit: list[dict]) -> tuple[bool, str, dict | None]:
-    """校验 AI JSON 输出；返回 (ok, error, normalized_data)。"""
+def validate_output(data, notes_hit: list[dict], mode=None,
+                    modes_cfg: dict | None = None) -> tuple[bool, str, dict | None]:
+    """校验 AI JSON 输出；返回 (ok, error, normalized_data)。
+
+    mode=None 视为交易模式（兼容 v1.0 调用）；非交易模式只应用通用禁词（结果承诺类）。
+    """
+    profile = "trading"
+    if mode is not None:
+        try:
+            profile = str(modes.info(mode, modes_cfg).get("profile") or "trading")
+        except modes.UnknownMode as exc:
+            return False, str(exc), None
+    patterns = COMMON_FORBIDDEN_PATTERNS + (TRADE_FORBIDDEN_PATTERNS if profile == "trading" else [])
     if not isinstance(data, dict):
         return False, "AI 输出不是 JSON 对象", None
     extra = set(data.keys()) - ALLOWED_KEYS
@@ -256,10 +295,11 @@ def validate_output(data, notes_hit: list[dict]) -> tuple[bool, str, dict | None
         [out["gua_xiang"], out["reading"]]
         + [x for key in LIST_KEYS for x in out[key]]
     )
-    for pat in FORBIDDEN_PATTERNS:
+    for pat in patterns:
         m = pat.search(joined)
         if m:
-            return False, f"AI 输出含越界/交易指令表达: {m.group(0)!r}", None
+            kind = "越界/交易指令表达" if profile == "trading" else "越界/承诺性表达"
+            return False, f"AI 输出含{kind}: {m.group(0)!r}", None
     return True, "", out
 
 
@@ -373,14 +413,15 @@ def _aiservice_chat(messages: list[dict], cfg: dict, client=None) -> dict:
 def interpret(question: str, template: dict, cast_result: dict, notes_hit: list[dict],
               client=None, ai_config: dict | None = None, now_text: str = "",
               caster: str = "", intent: str = "", provider: str | None = None,
-              status: str = "") -> dict:
+              status: str = "", mode: str = "trade", modes_cfg: dict | None = None) -> dict:
     """解读卦象（aiservice / local / auto）。永不抛异常：失败返回 status != ok。"""
     cfg = ai_config or load_ai_config()
     from .notes import now_iso  # noqa: PLC0415
 
     now_text = now_text or now_iso()
     messages = build_messages(question, template, cast_result, notes_hit, now_text,
-                              caster=caster, intent=intent, status=status)
+                              caster=caster, intent=intent, status=status,
+                              mode=mode, modes_cfg=modes_cfg)
     phash = prompt_hash(messages)
     meta = {"model": None, "usage": None, "latency_ms": None, "prompt_hash": phash}
 
@@ -410,7 +451,7 @@ def interpret(question: str, template: dict, cast_result: dict, notes_hit: list[
     if data is None:
         return {"status": "invalid", "data": None, "error": "AI 响应缺少 JSON 字段",
                 "raw": raw, **meta}
-    ok, err, normalized = validate_output(data, notes_hit)
+    ok, err, normalized = validate_output(data, notes_hit, mode=mode, modes_cfg=modes_cfg)
     if not ok:
         return {"status": "rejected", "data": None, "error": err, "raw": raw, **meta}
     return {"status": "ok", "data": normalized, "error": "", "raw": raw, **meta}

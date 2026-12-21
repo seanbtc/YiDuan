@@ -1,7 +1,7 @@
 # 高岛易断与 YiDuan 使用手册
 
-> 版本：v1.0.0（封存定版 · 2026-12-21）
-> 适用程序：`~/Developer/investment/YiDuan`（GitHub: `seanbtc/YiDuan`，tag `v1.0.0`）
+> 版本：v1.1.0（模式框架升级 · 2026-12-21）
+> 适用程序：`~/Developer/investment/YiDuan`（GitHub: `seanbtc/YiDuan`，tag `v1.1.0`）
 > 性质：**个人决策参考手册 + 程序使用说明**；不构成投资建议，不宣称预测能力；交易与资金风险由本人承担。
 > 说明：本文是背景与使用手册，**不是《高岛易断》原书**；程序未导入原书断辞文本，唯一可引用的「原文」是你自己的**自录断辞**（`data/notes.jsonl`）。
 
@@ -107,7 +107,7 @@
 
 ---
 
-# 3. 用占规则（YiDuan v1.0.0 强制）
+# 3. 用占规则（YiDuan v1.1.0 强制）
 
 > 权威配置：`config/usage_rules.v1.json`；实现：`yiduan/usage.py`（CLI 与 Telegram 共用）。拒绝不落记录、不占额度。
 
@@ -126,24 +126,38 @@
 
 ## 3.2 占前告（文本规范）
 
-**Telegram 直接发（三行必填 + 可选「现状」行；也可用分号 `；` 分隔）：**
+**Telegram 直接发（三行必填 + 可选「模式」「现状」行；也可用分号 `；` 分隔）：**
 
 ```
+模式：交易
 占问者：项咏
 准备进行：加仓 BTC 多单
 占问事项：现在追多是否合适？
 现状：持有 BTC 多单、浮盈中、未破规则
 ```
 
-**或一条命令（`|` / `｜` 分隔；现状可省略）：**
+**模式可拓展**（`config/modes.v1.json`）：`交易 / 抉择 / 事业 / 关系 / 出行 / 学习`（默认交易；别名：工作→事业、感情→关系、旅行→出行、考试→学习、通用→抉择）。非交易示例：
 
 ```
+模式：事业
+占问者：项咏
+准备进行：换一份新工作
+占问事项：现在接受这份新 offer 是否合宜？
+现状：现职三年，新 offer 本周五前答复
+```
+
+**或一条命令（`|` / `｜` 分隔；`[模式 |]` 与 `[| 现状]` 可省略）：**
+
+```
+/占 交易 | 项咏 | 加仓 BTC 多单 | 现在追多是否合适？ | 持有 BTC 多单、浮盈中
+/占 事业 | 项咏 | 换工作 | 现在接受这份新 offer 是否合宜？
 /占 项咏 | 加仓 BTC 多单 | 现在追多是否合适？ | 持有 BTC 多单、浮盈中
 /开仓 项咏 | 加仓 BTC 多单 | 现在追多是否合适？
 ```
 
-- 模板命令：`/开仓` `/持仓` `/加仓` `/纪律` `/风险` `/卦`（后跟 `占问者 | 准备进行 | 占问事项 [| 现状]`）；也可在占前告里加一行 `模板：纪律`。
-- 字段限制：占问者 1–40 字；准备进行 2–120 字；占问事项 4–300 字；现状 0–120 字（可选）。
+- 模板命令：`/开仓` `/持仓` `/加仓` `/纪律` `/风险` `/卦`（交易模板；后跟 `[模式 |] 占问者 | 准备进行 | 占问事项 [| 现状]`）；也可在占前告里加一行 `模板：纪律`。
+- 字段限制：占问者 1–40 字；准备进行 2–120 字；占问事项 4–300 字；现状 0–120 字（可选）；模式可选（默认交易，未知模式拒绝）。
+- **模式隔离**：模式决定预审语义、AI 提示词（交易 profile / 通用 profile + 模式 guidance）、输出校验范围（交易专属禁词仅交易生效；结果承诺禁词全模式）、卡片免责声明与示例；未知模式返回 `unknown_mode`。
 - **占问者**：写姓名/称呼即可（如「项咏」）；可附自占/代占关系（如「项咏（本人自占；BTC 多单持仓者）」），程序不强制。
 - **准备进行**：动作 + 对象 + 量级/条件（如「加仓 BTC 多单（约现有仓位 10%）」）；不编造、不写具体目标价/杠杆倍数。
 - **占问事项**：一个可执行决断的疑问句（「现在追多是否合适？」「继续持有过夜是否合宜？」）；不写多个问句、不预测价格。
@@ -171,6 +185,7 @@
 | `preamble_missing` | 占前告三要素缺项 | 占前告不完整：必须填写「…」 |
 | `preamble_short` / `preamble_long` | 字段过短/过长（含现状>120） | 「…」过长（≤… 字），请精简 |
 | `banned_topic` | 命中 `banned_topics`（赌博/梭哈/翻本/内幕/彩票/报复/诅咒/害人/戏占/随便占/试试看/测试一下/好玩） | 含「…」：属戏占/不义/非正之事… |
+| `unknown_mode` | 模式不在 `modes.v1.json` | 未知模式「…」；可用模式：… |
 | `one_matter` | 占问事项含多个问句 | 一事一占：一次只问一件事… |
 | `quiet_hours` | 23:00–01:00（北京时间） | 子时不占…请 01:00 后再占 |
 | `same_matter` | 同一事项已占过（永不再占） | 初筮告，再三渎，渎则不告…（附旧记录 id/时间） |
@@ -239,6 +254,8 @@
 
 ## 4.3 适合问的题目
 
+> 非交易问题（抉择/事业/关系/出行/学习）请把「模式」写成对应模式，模板用 `free`（`/占`、`/卦`）；AI 按通用模式解读，不替代专业意见。示例见 3.2。
+
 | 类别 | 占问事项示例 |
 |---|---|
 | 开仓/加仓 | 「按计划现在加仓 BTC 多单是否合宜？」 |
@@ -297,11 +314,11 @@ YiDuan/（独立仓库 · 独立进程 · 只读 · 无下单）
     telegram_client.py       # Telegram Bot API 客户端（复用已废弃 relationships 交互 API）
     flows.py                 # 纸飞机对话流程（占前告→确认；斜杠命令）
     main.py                  # 轮询服务 + --check 自检
-  config/                    # casting_rules.v1.json / usage_rules.v1.json / questions.json / ai.json
+  config/                    # casting_rules.v1.json / usage_rules.v1.json / modes.v1.json / questions.json / ai.json
   data/notes.jsonl           # 自录断辞（你的文字；入库版本化）
   runtime/                   # gitignored：records.db / records.jsonl / bot.log / bot_stdout.log
-  docs/                      # RULES/CASTING/USAGE/STATE/DEVLOG/EVAL/DECISIONS + ADR-0001~0006
-  tests/                     # 117 项单测
+  docs/                      # RULES/CASTING/USAGE/STATE/DEVLOG/EVAL/DECISIONS + ADR-0001~0007
+  tests/                     # 134 项单测
 ```
 
 **数据流**：占前告（或口语→本地预审草稿）→ 确定性规则校验 → 确认 → 略筮法起卦 → 自录断辞匹配 → AI 解读（API）→ 合规校验/降级 → 落记录 → 决策参考卡。
@@ -331,9 +348,9 @@ python3 ~/Developer/investment/AIService/aiserver.py --config ~/.config/bot/aise
 
 | 命令 | 说明 |
 |---|---|
-| 直接发占前告（三行 + 可选现状） | 进入待确认 → 回「确认」起卦 |
+| 直接发占前告（三行 + 可选模式/现状） | 进入待确认 → 回「确认」起卦 |
 | 直接发一句口语问题 | 本地预审 → 占前告草稿 → 回「确认」起卦 |
-| `/占 占问者 \| 准备进行 \| 占问事项 [\| 现状]` | 自由提问（free 模板） |
+| `/占 [模式 \|] 占问者 \| 准备进行 \| 占问事项 [\| 现状]` | 自由提问（free 模板；模式可省略=交易） |
 | `/开仓` `/持仓` `/加仓` `/纪律` `/风险` `/卦` + 同格式 | 对应模板 |
 | `/整理 <自然语言>` | 本地预审整理成占前告草稿（不调网络 API） |
 | `/断辞 <卦名> <爻位\|-> <文本>` | 添加自录断辞（爻位 1-6；`-` 为通断） |
@@ -346,6 +363,7 @@ python3 ~/Developer/investment/AIService/aiserver.py --config ~/.config/bot/aise
 
 **示例会话**：
 ```
+模式：交易
 占问者：项咏
 准备进行：加仓 BTC 多单
 占问事项：现在追多是否合适？
@@ -362,6 +380,8 @@ python3 ~/Developer/investment/AIService/aiserver.py --config ~/.config/bot/aise
 .venv/bin/python run.py doctor
 .venv/bin/python run.py precheck "我持有 BTC 多单浮盈中，现在追多合适吗？"
 .venv/bin/python run.py cast -q "现在追多是否合宜？" --caster 项咏 --intent "加仓 BTC 多单" --status "持有 BTC 多单、浮盈中" -t open_timing
+.venv/bin/python run.py cast -q "现在接受这份新 offer 是否合宜？" --caster 项咏 --intent "换一份新工作" --mode 事业 --status "现职三年，周五前答复" -t free
+.venv/bin/python run.py precheck "我在纠结要不要跳槽，这周五前要答复，接受是否合宜？"
 .venv/bin/python run.py cast -q "问题" --intent "准备进行" --no-ai --seed 42
 .venv/bin/python run.py notes add --gua 乾为天 --line 5 --text "九五：飞龙在天，利见大人。高位宜守成，不宜亢进。" --tags 高位,追涨
 .venv/bin/python run.py notes list [--gua 乾为天]
@@ -379,8 +399,9 @@ python3 ~/Developer/investment/AIService/aiserver.py --config ~/.config/bot/aise
 |---|---|---|
 | `config/casting_rules.v1.json` | version v1、steps、trigram_map、fixed_vectors | 起卦规则冻结；改动须升版本 + ADR + 测试 |
 | `config/usage_rules.v1.json` | preamble(labels/format/status_format/limits)、one_matter、banned_topics、time(quiet_hours/daily/weekly/monthly/same_matter/confirm_ttl)、self_check | 用占规范；`same_matter_cooldown_days: 0`=永不再占，`N`=N 天内不重占，`null`=关闭（仅测试） |
+| `config/modes.v1.json` | version/default/modes{key: label/aliases/desc/profile/disclaimer/prompt_guidance/examples} | 占问模式（交易/抉择/事业/关系/出行/学习）；别名跨模式唯一；新增模式改此文件并补测试 |
 | `config/questions.json` | 6 个模板：open_timing/hold/add/discipline/risk/free + 反思问题 | 模板标签/提示/别名/默认问题 |
-| `config/ai.json` | provider、prompt_version(v4)、temperature(0.35)、max_tokens(2048)、local{endpoint/model/max_tokens/timeout/auto_start/manage_bin} | AI 提供方与本地模型参数 |
+| `config/ai.json` | provider、prompt_version(v5)、temperature(0.35)、max_tokens(2048)、local{endpoint/model/max_tokens/timeout/auto_start/manage_bin} | AI 提供方与本地模型参数 |
 | `.env`（600，gitignored） | YIDUAN_BOT_TOKEN / YIDUAN_ALLOWED_USERS / YIDUAN_CASTER / YIDUAN_AI_ENABLED / YIDUAN_AI_PROVIDER / YIDUAN_PRE_REVIEW / 可选 YIDUAN_AISERVICE_URL | 密钥与本机设置；不入库 |
 
 改配置后：`python3 -m py_compile ...` + `.venv/bin/python -m pytest -q` + `run.py doctor` / `--check`。
@@ -409,16 +430,16 @@ python3 ~/Developer/investment/AIService/aiserver.py --config ~/.config/bot/aise
 
 ## 5.8 质量保证与评估摘要
 
-- 单测：**117 passed**（规则/起卦向量/断辞匹配/记录迁移与排序/AI 校验/预审/草稿流/CLI/自检/异常兜底）。
+- 单测：**134 passed**（规则/起卦向量/断辞匹配/记录迁移与排序/AI 校验/预审/草稿流/CLI/自检/异常兜底/模式框架与隔离）。
 - 真实链路：API 解读 ~6–14s（deepseek-flash）；本地预审 ~8–25s（Bonsai）；本地解读 ~44–83s（可选）。
 - 本地 vs API 评估（`docs/EVAL-local-vs-api.md`；API n=4 / 本地 n=9）：本地 9/9 通过校验、卦象组成 0 错、9/9 复述占前告、4/4 正确引用断辞；但明显小错 2/9、轻微术语 2/9、同题倾向波动 1/2 组、中位时延 63s vs 6.4s。→ 本地只做预审，正式解读走 API。
 
 ## 5.9 版本与封存
 
-- 当前版本 **v1.0.0**（`yiduan.__version__ = 1.0.0`）；GitHub `main 0afa6d7`，tag `v1.0.0`；`CHANGELOG.md` 已记录。
-- ADR 列表：0001 定位/红线/交互层；0002 用占规范 v1；0003 本地模型预审+离线解读；0004 分工定案（本地预审+API 解读）；0005 可选「现状」字段；0006 v1.0.0 封存定版（终审修正 + 冻结约定）。
-- 冻结约定：`casting_rules.v1.json` / `usage_rules.v1.json` 冻结；封存后默认不改功能，仅修安全/数据损坏级缺陷（需 ADR + 升版本 + 补测试）。
-- 回归门槛：`py_compile` + `pytest -q`（117 passed）+ `python3 -m yiduan.main --check`（AIService 启动时 exit 0）。
+- 当前版本 **v1.1.0**（`yiduan.__version__ = 1.1.0`）；`CHANGELOG.md` 已记录；GitHub tag `v1.1.0`（提交见收尾记录）。
+- ADR 列表：0001 定位/红线/交互层；0002 用占规范 v1；0003 本地模型预审+离线解读；0004 分工定案（本地预审+API 解读）；0005 可选「现状」字段；0006 v1.0.0 封存定版（终审修正 + 冻结约定）；0007 v1.1.0 模式框架（模式 + 分模式隔离）。
+- 冻结约定：`casting_rules.v1.json` / `usage_rules.v1.json` / `modes.v1.json` 冻结；变更需新 ADR + 升版本 + 补测试。
+- 回归门槛：`py_compile` + `pytest -q`（134 passed）+ `python3 -m yiduan.main --check`（AIService 启动时 exit 0）。
 
 ## 5.10 已知边界（接受）
 
@@ -464,7 +485,8 @@ python3 ~/Developer/investment/AIService/aiserver.py --config ~/.config/bot/aise
 | 初筮告，再三渎，渎则不告 | 《周易·蒙卦》：首次占问诚告，再三轻慢则不告 → 不重占 |
 | 三不占 | 传统：不诚不占、不疑不占、不义不占 |
 | 子时 | 23:00–01:00（北京时间），传统不占时段 |
-| 占前告 | 本程序：占问者 / 准备进行 / 占问事项（+ 可选现状） |
+| 占前告 | 本程序：占问者 / 准备进行 / 占问事项（+ 可选模式/现状） |
+| 模式 | 交易/抉择/事业/关系/出行/学习（默认交易；决定提示词口径/校验/免责声明） |
 | 自录断辞 | 用户自己的断辞文本（`data/notes.jsonl`），程序唯一可引用「原文」 |
 | 预审 | 本地 Bonsai 整理占前告草稿 + 规则提示（不调网络 API） |
 
@@ -472,6 +494,7 @@ python3 ~/Developer/investment/AIService/aiserver.py --config ~/.config/bot/aise
 
 ```
 【占前告】
+模式：交易（可选：交易/抉择/事业/关系/出行/学习；省略默认交易）
 占问者：项咏
 准备进行：加仓 BTC 多单
 占问事项：现在追多是否合适？
@@ -497,5 +520,5 @@ python3 ~/Developer/investment/AIService/aiserver.py --config ~/.config/bot/aise
 
 ---
 
-> 文档结束 · 高岛易断与 YiDuan 使用手册 v1.0.0
+> 文档结束 · 高岛易断与 YiDuan 使用手册 v1.1.0
 > 仅作个人决策参考，不构成投资建议；交易与资金风险由本人承担。

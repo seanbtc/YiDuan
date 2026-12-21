@@ -4,8 +4,9 @@
   "frozen_at": "2026-12-20",
   "preamble": {
     "required_fields": ["caster", "intent", "matter"],
-    "optional_fields": ["status"],
+    "optional_fields": ["mode", "status"],
     "labels": {
+      "mode": "模式",
       "caster": "占问者",
       "intent": "准备进行",
       "matter": "占问事项",

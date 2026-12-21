@@ -36,7 +36,7 @@ def test_cli_json_and_seed_replay(monkeypatch, settings, capsys):
                      "--seed", "42", "--no-ai", "--json"]) == 0
     r1 = json.loads(capsys.readouterr().out)
     assert r1["caster"] == "项咏" and r1["intent"] == "测试行动"
-    assert r1["preamble"].startswith("占问者：项咏；准备进行：测试行动；")
+    assert r1["preamble"].startswith("模式：交易；占问者：项咏；准备进行：测试行动；")
     assert cli.main(["cast", "-q", "seed 测试2", "--intent", "测试行动",
                      "--seed", "42", "--no-ai", "--json"]) == 0
     r2 = json.loads(capsys.readouterr().out)
@@ -173,3 +173,13 @@ def test_cli_precheck(monkeypatch, settings, capsys):
     out = capsys.readouterr().out
     assert "status: ok" in out and "占问者：项咏" in out and "现在追多是否合宜？" in out
     assert "现状：持有 BTC 多单、浮盈中" in out and "未起卦" in out
+
+
+def test_cli_cast_mode(monkeypatch, settings, capsys):
+    _patch_settings(monkeypatch, settings)
+    assert cli.main(["cast", "-q", "报这门课是否合宜？", "--intent", "报名进阶课程",
+                     "--mode", "学习", "--status", "每周可投入 8 小时",
+                     "--left-counts", "1,1,5", "--no-ai", "--json"]) == 0
+    rec = json.loads(capsys.readouterr().out)
+    assert rec["mode"] == "study"
+    assert rec["preamble"].startswith("模式：学习；占问者：项咏；")

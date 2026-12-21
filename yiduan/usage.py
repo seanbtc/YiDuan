@@ -11,13 +11,14 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import hexagram
+from . import hexagram, modes
 
 BJT = timezone(timedelta(hours=8))
 BASE_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_RULES_PATH = BASE_DIR / "config" / "usage_rules.v1.json"
 
 _LABEL_MAP = {
+    "模式": "mode", "占问模式": "mode", "类别": "mode", "类型": "mode",
     "占问者": "caster", "占者": "caster", "问卦人": "caster", "占卦人": "caster",
     "准备进行": "intent", "准备": "intent", "事由": "intent", "将要进行": "intent", "行动": "intent",
     "占问事项": "matter", "占问": "matter", "所问事项": "matter", "所问": "matter",
@@ -56,7 +57,7 @@ def validate_rules(rules: dict) -> None:
         raise ValueError("用占规范版本需为 v1")
     pre = rules.get("preamble") or {}
     labels = pre.get("labels") or {}
-    for key in ("caster", "intent", "matter", "status"):
+    for key in ("mode", "caster", "intent", "matter", "status"):
         if not labels.get(key):
             raise ValueError(f"preamble.labels 缺少 {key}")
     t = rules.get("time") or {}
@@ -85,14 +86,21 @@ def parse_dt(value) -> datetime:
     return _to_bjt(dt)
 
 
-def format_preamble(rules: dict, caster: str, intent: str, matter: str, status: str = "") -> str:
+def format_preamble(rules: dict, caster: str, intent: str, matter: str, status: str = "",
+                    mode_label: str = "") -> str:
     pre = rules.get("preamble") or {}
     status = str(status or "").strip()
     if status:
         tpl = pre.get("status_format") or (pre.get("format") or "占问者：{caster}；准备进行：{intent}；占问事项：{matter}") + "；现状：{status}"
-        return tpl.format(caster=caster, intent=intent, matter=matter, status=status)
-    tpl = pre.get("format") or "占问者：{caster}；准备进行：{intent}；占问事项：{matter}"
-    return tpl.format(caster=caster, intent=intent, matter=matter)
+        text = tpl.format(caster=caster, intent=intent, matter=matter, status=status)
+    else:
+        tpl = pre.get("format") or "占问者：{caster}；准备进行：{intent}；占问事项：{matter}"
+        text = tpl.format(caster=caster, intent=intent, matter=matter)
+    mode_label = str(mode_label or "").strip()
+    if mode_label:
+        label = (pre.get("labels") or {}).get("mode") or "模式"
+        return f"{label}：{mode_label}；{text}"
+    return text
 
 
 def parse_preamble(text: str) -> dict | None:
@@ -117,7 +125,13 @@ def parse_pipe_fields(arg: str) -> list[str]:
     return [x.strip() for x in re.split(r"[|｜]", str(arg or ""))]
 
 
-def validate_fields(rules: dict, caster: str, intent: str, matter: str, status: str = "") -> None:
+def validate_fields(rules: dict, caster: str, intent: str, matter: str, status: str = "",
+                    mode: str = "") -> None:
+    if str(mode or "").strip():
+        try:
+            modes.resolve(mode)
+        except modes.UnknownMode as exc:
+            raise CastRefused("unknown_mode", str(exc)) from exc
     pre = rules.get("preamble") or {}
     mins = pre.get("min_lengths") or {}
     maxs = pre.get("max_lengths") or {}
@@ -206,10 +220,10 @@ def limits_status(store, rules: dict, now: datetime | None = None) -> dict:
 
 
 def check_allowed(store, rules: dict, caster: str, intent: str, matter: str,
-                  now: datetime | None = None, status: str = "") -> None:
+                  now: datetime | None = None, status: str = "", mode: str = "") -> None:
     """按用占规范检查；不通过抛 CastRefused。"""
     now = _to_bjt(now) if now else now_bjt()
-    validate_fields(rules, caster, intent, matter, status=status)
+    validate_fields(rules, caster, intent, matter, status=status, mode=mode)
     t = rules.get("time") or {}
 
     if _in_quiet_hours(now, t.get("quiet_hours")):
@@ -276,6 +290,7 @@ def format_rules(rules: dict, status: dict | None = None) -> str:
         f"占前告（现状可选）：{labels.get('caster', '占问者')}：…；{labels.get('intent', '准备进行')}：…；"
         f"{labels.get('matter', '占问事项')}：…；{labels.get('status', '现状')}：…（事实摘要，≤120 字）",
         "原则：至诚 · 不疑不占 · 不义不占 · 一事一占 · 初筮告（同一事项不重占）",
+        f"模式：{modes.list_text()}",
         f"次数：每日 {t.get('daily_max')} 卦 · 每周 {t.get('weekly_max')} 卦 · 每月 {t.get('monthly_max')} 卦（北京时间）",
         f"时辰：子时不占（{quiet}）",
         f"确认：发送占前告后需回复「确认」起卦（{t.get('confirm_ttl_minutes', 10)} 分钟内有效）",

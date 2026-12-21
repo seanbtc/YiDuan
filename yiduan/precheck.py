@@ -13,18 +13,26 @@ import os
 import re
 from pathlib import Path
 
-from . import ai, usage
+from . import ai, modes, usage
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_AI_CONFIG = BASE_DIR / "config" / "ai.json"
 
-PRECHECK_SYSTEM_PROMPT = """你是 YiDuan（高岛流略筮法）的占前告整理助手。把用户的口语整理成「占前告」要素：
-- caster 占问者（真实姓名/称呼；用户没说就留空字符串，不得编造）
-- intent 准备进行（只写动作+对象+量级/条件，≤120字；不得编造用户未提到的行动；不要把持仓/盈亏/行情背景写进 intent）
-- matter 占问事项（只写一个可执行决断的疑问句，≤300字，如「现在追多是否合宜？」；不得预测具体价格/点位/涨跌，不得带引导性预设；不要把持仓/盈亏/连涨等现状写进 matter）
-- status 现状（可选；单独摘录用户提到的客观事实：持仓方向/仓位轻重/浮盈浮亏/是否破规则/系统信号等，≤120字；没说就留空字符串，不得编造；不得写目标价、杠杆倍数、具体操作建议）
+def build_precheck_prompt(modes_cfg: dict | None = None) -> str:
+    cfg = modes_cfg or modes.load()
+    mode_lines = "；".join(
+        f"{info['label']}（{info['desc']}）" for info in cfg["modes"].values()
+    )
+    default_label = cfg["modes"][cfg["default"]]["label"]
+    return f"""你是 YiDuan（高岛流略筮法）的占前告整理助手。把用户的口语整理成「占前告」要素：
+- mode 模式：从下列模式中选最贴近的一个，只填模式名：{mode_lines}。无法判断或用户没提就留空字符串（程序默认{default_label}）。
+- caster 占问者：真实姓名/称呼；用户没说就留空字符串，不得编造。
+- intent 准备进行：只写动作+对象+量级/条件，≤120字；不得编造用户未提到的行动；不要把持仓/盈亏/行情/处境写进 intent。
+- matter 占问事项：只写一个可执行决断的疑问句，≤300字，如「现在追多是否合宜？」；不得预测具体价格/点位/涨跌，不得带引导性预设；不要把现状写进 matter。
+- status 现状：可选；单独摘录用户提到的客观事实（交易类：持仓方向/仓位轻重/浮盈浮亏/是否破规则/系统信号；其他类：与所问之事相关的客观处境），≤120字；没说就留空字符串，不得编造；不得写目标、杠杆倍数、操作建议。
 同时按规则检查并列出 issues（字符串数组，可为空）：缺要素/多问句/预测价格涨跌/引导性/戏占不义等。
-只输出 JSON：{"caster":"","intent":"","matter":"","status":"","issues":[],"note":"一句话说明改了什么"}，不要 Markdown 围栏、不要其他文字。"""
+只输出 JSON：{{"mode":"","caster":"","intent":"","matter":"","status":"","issues":[],"note":"一句话说明改了什么"}}，不要 Markdown 围栏、不要其他文字。"""
+
 
 _PREDICTION_PATTERNS = [
     (re.compile(r"(会|能|将|要)(涨|跌)"), "含涨跌预测"),
@@ -88,7 +96,7 @@ def _local_only_cfg(cfg: dict | None = None) -> dict:
 
 
 def pre_review(text: str, caster_default: str = "", settings=None, cfg: dict | None = None,
-               local_chat=None) -> dict:
+               local_chat=None, modes_rules: dict | None = None) -> dict:
     """用本地模型整理占前告草稿（不调网络 API）。
 
     返回：
@@ -101,6 +109,7 @@ def pre_review(text: str, caster_default: str = "", settings=None, cfg: dict | N
         return {"status": "invalid", "draft": {}, "issues": [], "note": "",
                 "error": "问题为空", "latency_ms": None, "model": None}
     cfg = _local_only_cfg(cfg or (ai.load_ai_config(settings.ai_config_path) if settings else None))
+    mcfg = modes_rules or modes.load()
     banned = _banned_topics(settings)
     issues = lint_text(raw, banned)
     # 三不占：原始输入命中戏占/不义关键词时直接拒绝（不让模型改写后绕过）
@@ -110,7 +119,7 @@ def pre_review(text: str, caster_default: str = "", settings=None, cfg: dict | N
                 "error": f"含「{hit}」：属戏占/不义/非正之事，按「不诚不占、不疑不占、不义不占」不予起卦。",
                 "latency_ms": None, "model": None}
     messages = [
-        {"role": "system", "content": PRECHECK_SYSTEM_PROMPT},
+        {"role": "system", "content": build_precheck_prompt(mcfg)},
         {"role": "user", "content": raw},
     ]
     chat = local_chat or ai._local_chat  # noqa: SLF001
@@ -124,7 +133,13 @@ def pre_review(text: str, caster_default: str = "", settings=None, cfg: dict | N
         return {"status": "invalid", "draft": {}, "issues": issues, "note": "",
                 "error": "本地模型输出不是 JSON", "latency_ms": resp.get("latency_ms"),
                 "model": resp.get("model")}
+    raw_mode = _strip_label(data.get("mode") or "", ["模式", "占问模式", "类别", "类型"])
+    try:
+        mode_key = modes.resolve(raw_mode, mcfg) if raw_mode else modes.default_key(mcfg)
+    except modes.UnknownMode:
+        mode_key = modes.default_key(mcfg)
     draft = {
+        "mode": mode_key,
         "caster": _strip_label(data.get("caster") or "", ["占问者", "占者", "问卦人"]) or str(caster_default or "").strip(),
         "intent": _strip_label(data.get("intent") or "", ["准备进行", "准备", "事由", "行动"]),
         "matter": _strip_label(data.get("matter") or "", ["占问事项", "占问", "所问事项", "所问", "问题", "事项"]),

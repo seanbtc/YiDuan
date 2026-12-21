@@ -9,20 +9,22 @@ import json
 import re
 from datetime import datetime, timedelta
 
-from . import card, engine, notes as notes_mod, precheck, review, usage
+from . import card, engine, modes, notes as notes_mod, precheck, review, usage
 from .notes import BJT, now_iso
 
-HELP_TEXT = """YiDuan · 高岛流略筮法 · 交易决策参考
+HELP_TEXT = """YiDuan · 高岛流略筮法 · 决策参考
 
-【起卦】先发「占前告」（三行，或分号分隔）：
+【起卦】先发「占前告」（三行必填 + 可选现状，或分号分隔）：
+模式：交易
 占问者：项咏
 准备进行：加仓 BTC 多单
 占问事项：现在追多是否合适？
 现状：有 BTC 多单、浮盈中、未破规则（可选，只写事实，≤120 字）
 → 回复「确认」起卦（10 分钟内有效）；回复「取消」放弃。
+模式可选：交易 / 抉择 / 事业 / 关系 / 出行 / 学习；省略时默认 交易（非交易问题请写对应模式）
 
-也可用命令：/占 占问者 | 准备进行 | 占问事项 [| 现状]
-模板命令：/开仓 /持仓 /加仓 /纪律 /风险 /卦 + 占问者 | 准备进行 | 占问事项 [| 现状]
+也可用命令：/占 [模式 |] 占问者 | 准备进行 | 占问事项 [| 现状]
+模板命令：/开仓 /持仓 /加仓 /纪律 /风险 /卦 + 同格式（交易模板；非交易建议用 /占、/卦）
 
 【其它命令】
 /断辞 <卦名> <爻位|-> <文本>   自录断辞（爻位 1-6；- 表示本卦通断）
@@ -52,6 +54,7 @@ class Flows:
         self.telegram = telegram
         self.qcfg = card.load_questions(settings.questions_path)
         self.usage = usage.load_rules(settings.usage_rules_path)
+        self.modes = modes.load()
         self.pre_review_fn = pre_review_fn or self._default_pre_review
         self._alias_map = {}
         for key, tpl in self.qcfg["templates"].items():
@@ -88,15 +91,21 @@ class Flows:
     def _clear_pending(self, chat_id) -> None:
         self.store.kv_set(self._pending_key(chat_id), "")
 
+    def help_text(self) -> str:
+        return HELP_TEXT.replace("模式可选：交易 / 抉择 / 事业 / 关系 / 出行 / 学习；省略时默认 交易",
+                                 f"模式可选：{modes.list_text(self.modes)}；省略时默认")
+
     def preamble_help(self) -> str:
         caster = self.settings.caster_default or "（你的名字）"
+        default_label = self.modes["modes"][self.modes["default"]]["label"]
         return (
-            "请先按「占前告」格式发送（三行，或分号分隔）：\n"
+            "请先按「占前告」格式发送（三行必填 + 可选现状，或分号分隔）：\n"
+            f"模式：{default_label}（可省略；可选：{modes.list_text(self.modes)}）\n"
             f"占问者：{caster}\n"
             "准备进行：加仓 BTC 多单\n"
             "占问事项：现在追多是否合适？\n"
             "现状：有 BTC 多单、浮盈中、未破规则（可选；只写事实，≤120 字）\n\n"
-            "也可用命令：/占 占问者 | 准备进行 | 占问事项 [| 现状]\n"
+            "也可用命令：/占 [模式 |] 占问者 | 准备进行 | 占问事项 [| 现状]\n"
             "模板命令：/开仓 占问者 | 准备进行 | 占问事项 [| 现状]（另有 /持仓 /加仓 /纪律 /风险 /卦）\n"
             "或直接发一句问题 / /整理 <自然语言>：本地模型先整理成占前告草稿（仍需你核对并回复「确认」）\n\n"
             "规则：至诚 · 不疑不占 · 不义不占 · 一事一占 · 同一事项不重占（初筮告）· "
@@ -105,7 +114,8 @@ class Flows:
         )
 
     def _default_pre_review(self, text: str) -> dict:
-        return precheck.pre_review(text, caster_default=self.settings.caster_default, settings=self.settings)
+        return precheck.pre_review(text, caster_default=self.settings.caster_default,
+                                   settings=self.settings, modes_rules=self.modes)
 
     def _looks_like_question(self, text: str) -> bool:
         raw = str(text or "").strip()
@@ -125,7 +135,7 @@ class Flows:
                 self._clear_pending(chat_id)
                 return self._do_cast(chat_id, user_id, pending["template"], pending["matter"],
                                      caster=pending["caster"], intent=pending["intent"],
-                                     status=pending.get("status", ""))
+                                     status=pending.get("status", ""), mode=pending.get("mode", ""))
             if expired:
                 return ["占前告已过期（超过确认时限），请重新发送占前告。"]
             return [self.preamble_help()]
@@ -157,8 +167,14 @@ class Flows:
         if res.get("status") != "ok":
             if res.get("status") == "incomplete" and res.get("draft"):
                 d = res["draft"]
+                try:
+                    _mi = modes.info(d.get("mode") or "", self.modes)
+                    _mode_line = f"模式：{_mi['label']}（{_mi['key']}）\n"
+                except modes.UnknownMode:
+                    _mode_line = ""
                 return [
                     "【占前告草稿 · 不完整】\n"
+                    f"{_mode_line}"
                     f"占问者：{d.get('caster') or '（缺）'}\n"
                     f"准备进行：{d.get('intent') or '（缺）'}\n"
                     f"占问事项：{d.get('matter') or '（缺）'}\n\n"
@@ -174,14 +190,20 @@ class Flows:
             return [f"模板错误：{exc}"]
         draft_status = str(draft.get("status") or "").strip()
         try:
+            draft_mode = modes.resolve(str(draft.get("mode") or ""), self.modes)
+        except modes.UnknownMode as exc:
+            return [f"【不予起卦】{exc}"]
+        mode_info = modes.info(draft_mode, self.modes)
+        try:
             usage.check_allowed(self.store, self.usage, draft["caster"], draft["intent"],
-                                draft["matter"], status=draft_status)
+                                draft["matter"], status=draft_status, mode=draft_mode)
         except usage.CastRefused as exc:
             return [f"【不予起卦】{exc.message}"]
         ttl = int((self.usage.get("time") or {}).get("confirm_ttl_minutes", 10))
         self._set_pending(chat_id, {
-            "caster": draft["caster"], "intent": draft["intent"], "matter": draft["matter"],
-            "status": draft_status, "template": tkey, "created_at": now_iso(),
+            "mode": draft_mode, "caster": draft["caster"], "intent": draft["intent"],
+            "matter": draft["matter"], "status": draft_status,
+            "template": tkey, "created_at": now_iso(),
         })
         issues = res.get("issues") or []
         issue_text = "\n".join(f"- {x}" for x in issues) if issues else "- 无"
@@ -189,6 +211,7 @@ class Flows:
         model = res.get("model") or "本地模型"
         lines = [
             "【占前告草稿 · 本地预审】",
+            f"模式：{mode_info['label']}（{draft_mode}）",
             f"占问者：{draft['caster']}",
             f"准备进行：{draft['intent']}",
             f"占问事项：{draft['matter']}",
@@ -214,7 +237,7 @@ class Flows:
         name = cmd[1:]
 
         if name in ("start", "帮助", "help", "h"):
-            return [HELP_TEXT]
+            return [self.help_text()]
         if name == "规则":
             return [usage.format_rules(self.usage, usage.limits_status(self.store, self.usage))]
         if name == "模板":
@@ -245,14 +268,13 @@ class Flows:
             if getattr(self.settings, "pre_review_enabled", True) and self._looks_like_question(arg):
                 return self._draft_from_text(chat_id, arg, template_key=template_key)
         bits = usage.parse_pipe_fields(arg)
-        if len(bits) not in (3, 4) or not all(bits[:3]):
+        fields, ok = modes.split_mode_prefix(bits, self.modes)
+        if not ok or not all(str(fields.get(k) or "").strip() for k in ("caster", "intent", "matter")):
             tpl_hint = ""
             if template_key:
                 tpl = self.qcfg["templates"][template_key]
                 tpl_hint = f"（模板：{tpl.get('label')}）"
-            return [f"用法：/占 占问者 | 准备进行 | 占问事项 [| 现状]{tpl_hint}\n\n" + self.preamble_help()]
-        fields = {"caster": bits[0], "intent": bits[1], "matter": bits[2],
-                  "status": bits[3] if len(bits) == 4 else ""}
+            return [f"用法：/占 [模式 |] 占问者 | 准备进行 | 占问事项 [| 现状]{tpl_hint}\n\n" + self.preamble_help()]
         return self._prepare_cast(chat_id, fields, template_key=template_key)
 
     def _prepare_cast(self, chat_id, fields: dict, template_key=None) -> list[str]:
@@ -260,6 +282,11 @@ class Flows:
         intent = str(fields.get("intent") or "").strip()
         matter = str(fields.get("matter") or "").strip()
         status_note = str(fields.get("status") or "").strip()
+        try:
+            mode_key = modes.resolve(str(fields.get("mode") or ""), self.modes)
+        except modes.UnknownMode as exc:
+            return [f"模式错误：{exc}"]
+        mode_info = modes.info(mode_key, self.modes)
         tpl_raw = template_key or fields.get("template") or self.qcfg.get("default", "free")
         try:
             tkey, tpl = card.resolve_template(self.qcfg, tpl_raw)
@@ -272,20 +299,22 @@ class Flows:
         if missing:
             return [f"占前告不完整：缺少「{'、'.join(missing)}」。\n\n" + self.preamble_help()]
         try:
-            usage.check_allowed(self.store, self.usage, caster, intent, matter, status=status_note)
+            usage.check_allowed(self.store, self.usage, caster, intent, matter,
+                                status=status_note, mode=mode_key)
         except usage.CastRefused as exc:
             return [f"【不予起卦】{exc.message}"]
 
         ttl = int((self.usage.get("time") or {}).get("confirm_ttl_minutes", 10))
         self._set_pending(chat_id, {
-            "caster": caster, "intent": intent, "matter": matter, "status": status_note,
-            "template": tkey, "created_at": now_iso(),
+            "mode": mode_key, "caster": caster, "intent": intent, "matter": matter,
+            "status": status_note, "template": tkey, "created_at": now_iso(),
         })
         t = self.usage.get("time") or {}
         qh = t.get("quiet_hours")
         quiet = f"{int(qh[0]):02d}:00–{int(qh[1]):02d}:00" if qh else "关闭"
         return [
             "【占前告 · 待确认】\n"
+            f"模式：{mode_info['label']}（{mode_key}）\n"
             f"占问者：{caster}\n"
             f"准备进行：{intent}\n"
             f"占问事项：{matter}\n"
@@ -357,12 +386,14 @@ class Flows:
 
     # ---- cast ----
     def _do_cast(self, chat_id, user_id, template_key: str, question: str,
-                 caster: str = "", intent: str = "", status: str = "") -> list[str]:
+                 caster: str = "", intent: str = "", status: str = "",
+                 mode: str = "") -> list[str]:
         try:
             result = engine.cast_session(
                 self.store, self.settings, question, template=template_key,
                 source="telegram", chat_id=chat_id, user_id=user_id,
                 ai_client=self.ai_client, caster=caster, intent=intent, status=status,
+                mode=mode,
             )
         except usage.CastRefused as exc:
             return [f"【不予起卦】{exc.message}"]

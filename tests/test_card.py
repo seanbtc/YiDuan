@@ -89,3 +89,15 @@ def test_list_templates_and_resolve():
         pass
     else:
         raise AssertionError("应抛错")
+
+
+def test_render_card_mode_general():
+    tpl = card.load_questions()["templates"]["free"]
+    rec = _record(mode="career", template="free", template_label="自由提问",
+                  status_note="现职三年，新 offer 本周五前答复")
+    text = card.render_card(rec, tpl)
+    assert "模式：事业（career）" in text
+    assert "不替代专业意见" in text and "不构成投资建议或交易指令" not in text
+    # 默认交易模式
+    text_trade = card.render_card(_record(), card.load_questions()["templates"]["open_timing"])
+    assert "模式：交易（trade）" in text_trade and card.DISCLAIMER in text_trade

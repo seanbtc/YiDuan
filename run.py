@@ -14,7 +14,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from yiduan import __version__, ai, card, casting, engine, notes as notes_mod, precheck, review, usage  # noqa: E402
+from yiduan import __version__, ai, card, casting, engine, modes, notes as notes_mod, precheck, review, usage  # noqa: E402
 from yiduan.config import Settings  # noqa: E402
 from yiduan.record import RecordStore  # noqa: E402
 
@@ -38,7 +38,7 @@ def cmd_cast(args, settings: Settings) -> int:
         result = engine.cast_session(
             store, settings, args.question, template=args.template, seed=seed,
             left_counts=left_counts, use_ai=use_ai, source="cli",
-            caster=caster, intent=args.intent, status=args.status,
+            caster=caster, intent=args.intent, status=args.status, mode=args.mode,
         )
     except usage.CastRefused as exc:
         print(f"【不予起卦】{exc.message}", file=sys.stderr)
@@ -152,6 +152,11 @@ def cmd_precheck(args, settings: Settings) -> int:
     print(f"status: {res.get('status')} · model: {res.get('model') or '-'} · "
           f"latency: {res.get('latency_ms')}ms")
     if draft:
+        try:
+            mi = modes.info(draft.get("mode") or "", modes.load())
+            print(f"模式：{mi['label']}（{mi['key']}）")
+        except ValueError:
+            pass
         print(f"占问者：{draft.get('caster') or '（缺）'}")
         print(f"准备进行：{draft.get('intent') or '（缺）'}")
         print(f"占问事项：{draft.get('matter') or '（缺）'}")
@@ -204,6 +209,12 @@ def cmd_doctor(args, settings: Settings) -> int:
         print(f"usage_rules: FAIL {exc}")
         ok = False
     try:
+        mcfg = modes.load()
+        print(f"modes: {mcfg['version']} · {len(mcfg['modes'])} 个（{modes.list_text(mcfg)}）")
+    except Exception as exc:  # noqa: BLE001
+        print(f"modes: FAIL {exc}")
+        ok = False
+    try:
         notes = notes_mod.load_notes(settings.notes_path)
         print(f"notes: {len(notes)} 条")
     except Exception as exc:  # noqa: BLE001
@@ -249,6 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--caster", default=None, help="占问者（默认取 YIDUAN_CASTER）")
     c.add_argument("--intent", required=True, help="准备进行（如：加仓 BTC 多单）")
     c.add_argument("--status", default="", help="现状（可选，事实摘要 ≤120 字，如：持有 BTC 多单、浮盈中、未破规则）")
+    c.add_argument("--mode", default=None, help="模式（交易/抉择/事业/关系/出行/学习；默认 交易）")
     c.add_argument("-t", "--template", default="free")
     c.add_argument("--seed", default=None)
     c.add_argument("--left-counts", default=None, help="调试/向量：三变左束本数，如 8,16,6")

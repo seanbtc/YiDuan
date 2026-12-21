@@ -41,6 +41,7 @@ def test_run_check(settings, monkeypatch, capsys):
     assert "起卦规则：v1" in out and "用占规范：v1" in out and "占者默认名：项咏" in out
     assert "白名单：1 个用户" in out and "AIService：不可达" in out
     assert "AI 提供方：aiservice" in out and "正式解读依赖 AIService" in out
+    assert "占问模式：6 个" in out
     settings.allowed_users = set()
     assert ymain.run_check(settings) == 1
 

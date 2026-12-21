@@ -98,3 +98,15 @@
 - 版本 `0.1.0 → 1.0.0`；新增 `CHANGELOG.md`、`ADR-0006`；更新 README/STATE/DECISIONS。
 - 验证：`py_compile` OK；`.venv/bin/python -m pytest -q` → **117 passed**；`python3 run.py precheck "我想梭哈一把，现在追多合适吗？"` → 直接拒绝（不调用模型）；`--check` → provider=aiservice / AIService OK / LocalModel 运行中 / 预审开（exit 0）；API 真实解读仍正常。
 - 封存：提交并打 tag `v1.0.0` 推送 GitHub（`seanbtc/YiDuan`）。
+
+
+## 2026-12-21 · v1.1.0 模式框架（ADR-0007）
+
+- 新增 `config/modes.v1.json` + `yiduan/modes.py`：`交易/抉择/事业/关系/出行/学习`（默认交易；别名解析；`UnknownMode`）；字段 label/aliases/desc/profile/disclaimer/prompt_guidance/examples；校验 label/profile/别名唯一。
+- 占前告：`preamble.labels.mode=模式`、可选；`format_preamble` 前缀 `模式：<label>；`；标签别名 模式/占问模式/类别/类型；`/占 [模式 |] 占问者 | 准备进行 | 占问事项 [| 现状]`（3/4/5 段兼容，`模式：X | …` 前缀）；未知模式拒绝 `unknown_mode`。
+- 预审 `precheck.py`：prompt 加入模式清单与推断规则；输出 `mode` 并归一化（未知/空→默认）；草稿显示模式；intent/matter/status 按模式语义。
+- AI `ai.py`：拆 `SYSTEM_PROMPT_BASE` + `PROFILE_PROMPTS[trading|general]` + 模式 `prompt_guidance`；user 加 `【模式】label（key）`；`validate_output` 按 profile 选禁词（通用禁词全模式；交易专属仅 trading）；prompt 升 `yiduan-interpret-v5`。
+- 卡片：显示 `模式：<label>（<key>）`，免责声明按模式；记录加 `mode` 列（旧库补列）；`engine.cast_session(mode=)`；`run.py cast --mode`、`precheck` 显示模式；`doctor`/`--check`/`/规则` 显示模式清单。
+- 文档：`ADR-0007`、`CHANGELOG v1.1.0`、README（手册）v1.1.0、RULES/USAGE/STATE/DECISIONS 同步；桌面手册生成 v1.1.0 副本。
+- 测试：新增 `tests/test_modes.py` 6 项 + usage/precheck/ai/engine/card/flows/cli/main 模式用例 → **134 passed**。
+- 验证：真实本地预审非交易口语（→ 模式：事业 草稿）；真实 API `--mode 事业` 解读（通用免责声明/复述模式）；默认交易回归；`--check` 显示 6 模式；重启 bot。

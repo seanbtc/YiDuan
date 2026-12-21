@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from . import __version__, ai, card, casting, notes as notes_mod, usage
+from . import __version__, ai, card, casting, modes, notes as notes_mod, usage
 from .config import Settings
 from .flows import Flows
 from .record import RecordStore
@@ -106,6 +106,12 @@ def run_check(settings: Settings) -> int:
               f"每月 {t.get('monthly_max')} · 子时 {t.get('quiet_hours')}")
     except Exception as exc:  # noqa: BLE001
         print(f"[check] 用占规范：失败 {exc}")
+        ok = False
+    try:
+        mcfg = modes.load()
+        print(f"[check] 占问模式：{len(mcfg['modes'])} 个 · {modes.list_text(mcfg)}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[check] 占问模式：失败 {exc}")
         ok = False
     print(f"[check] 占者默认名：{settings.caster_default or '未配置（起卦时须填写占问者）'}")
     try:

@@ -4,22 +4,29 @@ CLI 与 Telegram 共用同一入口，保证行为一致（含占前告 / 次数
 """
 from __future__ import annotations
 
-from . import ai, card, casting, notes as notes_mod, usage
+from . import ai, card, casting, modes, notes as notes_mod, usage
 
 
 def cast_session(store, settings, question: str, template: str = "free", seed=None,
                  left_counts=None, use_ai: bool | None = None, source: str = "cli",
                  chat_id=None, user_id=None, ai_client=None,
                  caster: str | None = None, intent: str | None = None,
-                 status: str | None = None) -> dict:
+                 status: str | None = None, mode: str | None = None) -> dict:
     matter = str(question or "").strip()
     caster_v = str(caster if caster is not None else (settings.caster_default or "")).strip()
     intent_v = str(intent or "").strip()
     status_v = str(status or "").strip()
+    mode_raw = str(mode or "").strip()
+    try:
+        mode_key = modes.resolve(mode_raw) if mode_raw else modes.default_key()
+    except modes.UnknownMode as exc:
+        raise usage.CastRefused("unknown_mode", str(exc)) from exc
+    mode_info = modes.info(mode_key)
 
     urules = usage.load_rules(settings.usage_rules_path)
-    usage.check_allowed(store, urules, caster_v, intent_v, matter, status=status_v)  # 不通过抛 CastRefused
-    preamble = usage.format_preamble(urules, caster_v, intent_v, matter, status_v)
+    usage.check_allowed(store, urules, caster_v, intent_v, matter, status=status_v, mode=mode_key)  # 不通过抛 CastRefused
+    preamble = usage.format_preamble(urules, caster_v, intent_v, matter, status_v,
+                                     mode_label=mode_info["label"])
 
     rules = casting.load_rules(settings.rules_path)
     qcfg = card.load_questions(settings.questions_path)
@@ -37,7 +44,7 @@ def cast_session(store, settings, question: str, template: str = "free", seed=No
         ai_res = ai.interpret(
             matter, tpl, cast_result, hits, client=ai_client, ai_config=ai_cfg,
             caster=caster_v, intent=intent_v, status=status_v,
-            provider=(settings.ai_provider or None),
+            provider=(settings.ai_provider or None), mode=mode_key,
         )
     else:
         ai_res = {
@@ -50,6 +57,7 @@ def cast_session(store, settings, question: str, template: str = "free", seed=No
         "question": matter,
         "template": tkey,
         "template_label": tpl.get("label", ""),
+        "mode": mode_key,
         "caster": caster_v,
         "intent": intent_v,
         "matter": matter,

@@ -19,7 +19,7 @@ def test_cast_session_no_ai_with_notes(settings, store):
     assert rec["moving_line"] == 5 and rec["moving_line_title"] == "九五"
     assert rec["template"] == "open_timing" and rec["template_label"] == "开仓时机"
     assert rec["caster"] == CASTER and rec["intent"] == INTENT and rec["matter"] == "现在追多合适吗？"
-    assert rec["preamble"] == "占问者：项咏；准备进行：加仓 BTC 多单；占问事项：现在追多合适吗？"
+    assert rec["preamble"] == "模式：交易；占问者：项咏；准备进行：加仓 BTC 多单；占问事项：现在追多合适吗？"
     assert rec["usage_rules_version"] == "v1" and rec["usage_rules_sha256"]
     assert rec["ai_status"] == "disabled" and rec["ai_json"] is None
     assert [h["reason"] for h in res["notes_hit"]] == ["本卦动爻", "之卦通断"]
@@ -99,3 +99,29 @@ def test_cast_session_strict_banned(strict_settings, strict_store):
                             intent="梭哈一把", left_counts=[1, 1, 5])
     assert e.value.code == "banned_topic"
     assert strict_store.list(limit=5) == []
+
+
+def test_cast_session_mode(settings, store):
+    settings.ai_enabled = True
+    cli = FakeAIClient(ai_ok_response())
+    res = engine.cast_session(store, settings, "接受新 offer 是否合宜？",
+                              left_counts=[1, 1, 5], ai_client=cli,
+                              caster=CASTER, intent="换一份新工作", mode="事业")
+    rec = res["record"]
+    assert rec["mode"] == "career"
+    assert rec["preamble"].startswith("模式：事业；占问者：项咏；")
+    assert "模式：事业（career）" in res["card"]
+    system_prompt = cli.calls[0]["messages"][0]["content"]
+    assert "非交易" in system_prompt and "规则与退出条件" not in system_prompt
+    assert "【模式】事业（career）" in cli.calls[0]["messages"][1]["content"]
+    # 默认模式
+    res2 = engine.cast_session(store, settings, "现在追多合适吗？", left_counts=[1, 1, 5],
+                               use_ai=False, caster=CASTER, intent=INTENT)
+    assert res2["record"]["mode"] == "trade"
+    assert res2["record"]["preamble"].startswith("模式：交易；")
+    # 未知模式
+    import pytest
+    with pytest.raises(usage.CastRefused) as exc:
+        engine.cast_session(store, settings, "现在追多合适吗？", caster=CASTER, intent=INTENT,
+                            mode="玄学")
+    assert exc.value.code == "unknown_mode"

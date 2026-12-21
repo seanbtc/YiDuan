@@ -160,3 +160,29 @@ def test_limits_status_and_format(strict_store):
     text = usage.format_rules(rules, st)
     assert "用占规范 v1" in text and "每日 1 卦" in text and "子时不占" in text
     assert "今日 1/1" in text and "初筮告" in text
+
+
+def test_parse_preamble_with_mode():
+    f = usage.parse_preamble("模式：事业\n占问者：项咏\n准备进行：换工作\n占问事项：接受新 offer 是否合宜？")
+    assert f["mode"] == "事业" and f["caster"] == "项咏"
+    f2 = usage.parse_preamble("占问模式：抉择；占问者：项咏；准备进行：选方案；占问事项：选 A 是否合宜？")
+    assert f2["mode"] == "抉择"
+
+
+def test_format_preamble_with_mode():
+    text = usage.format_preamble(_rules(), "项咏", "换工作", "接受新 offer 是否合宜？",
+                                 mode_label="事业")
+    assert text == "模式：事业；占问者：项咏；准备进行：换工作；占问事项：接受新 offer 是否合宜？"
+    text2 = usage.format_preamble(_rules(), "项咏", "换工作", "接受新 offer 是否合宜？",
+                                  status="在职三年", mode_label="事业")
+    assert text2.startswith("模式：事业；") and text2.endswith("；现状：在职三年")
+
+
+def test_validate_mode():
+    rules = _rules()
+    with pytest.raises(usage.CastRefused) as e:
+        usage.validate_fields(rules, "项咏", "换工作", "接受新 offer 是否合宜？", mode="玄学")
+    assert e.value.code == "unknown_mode" and "可用模式" in e.value.message
+    usage.validate_fields(rules, "项咏", "换工作", "接受新 offer 是否合宜？", mode="事业")
+    usage.validate_fields(rules, "项咏", "换工作", "接受新 offer 是否合宜？", mode="career")
+    usage.validate_fields(rules, "项咏", "换工作", "接受新 offer 是否合宜？", mode="")

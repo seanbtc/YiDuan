@@ -58,7 +58,7 @@ def test_pre_review_strips_echoed_labels():
                "matter": "占问事项：现在追多是否合宜？", "status": "现状：持有 BTC 多单", "issues": [], "note": ""}
     res = precheck.pre_review("我想追多", caster_default="项咏", local_chat=_fake_local(payload))
     assert res["status"] == "ok"
-    assert res["draft"] == {"caster": "项咏", "intent": "追多",
+    assert res["draft"] == {"mode": "trade", "caster": "项咏", "intent": "追多",
                             "matter": "现在追多是否合宜？", "status": "持有 BTC 多单"}
 
 
@@ -91,3 +91,22 @@ def test_pre_review_refuses_banned_original_without_model_call():
 def test_pre_review_empty():
     res = precheck.pre_review("   ")
     assert res["status"] == "invalid"
+
+
+def test_pre_review_extracts_mode():
+    payload = {"mode": "事业", "caster": "项咏", "intent": "换一份新工作",
+               "matter": "现在接受这份新 offer 是否合宜？", "status": "现职三年",
+               "issues": [], "note": ""}
+    res = precheck.pre_review("我在纠结要不要跳槽", caster_default="项咏", local_chat=_fake_local(payload))
+    assert res["status"] == "ok" and res["draft"]["mode"] == "career"
+    # 未知/缺失模式 → 默认交易
+    res2 = precheck.pre_review("问题？", caster_default="项咏", local_chat=_fake_local(
+        {"mode": "玄学", "caster": "", "intent": "加仓", "matter": "现在追多是否合宜？"}))
+    assert res2["draft"]["mode"] == "trade"
+
+
+def test_build_precheck_prompt_lists_modes():
+    from yiduan import modes
+    text = precheck.build_precheck_prompt(modes.load())
+    for token in ("交易", "抉择", "事业", "关系", "出行", "学习", "mode", "status"):
+        assert token in text

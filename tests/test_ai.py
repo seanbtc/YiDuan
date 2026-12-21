@@ -218,3 +218,27 @@ def test_local_chat_unavailable_when_not_running(monkeypatch):
     cfg["local"]["auto_start"] = False
     resp = ai._local_chat(_messages(), cfg)
     assert resp["ok"] is False and "不可用" in resp["error"]
+
+
+def test_mode_prompts_and_validation():
+    # 默认（交易）
+    msgs_trade = ai.build_messages("现在追多合适吗？", {"label": "x"}, _cast(), [],
+                                   "2026-12-21T10:00:00+08:00", caster="项咏", intent="加仓")
+    assert "【模式】交易（trade）" in msgs_trade[1]["content"]
+    assert "规则与退出条件" in msgs_trade[0]["content"]
+    # 非交易模式：不沿用交易措辞，用本模式 guidance
+    msgs_career = ai.build_messages("接受新 offer 是否合宜？", {"label": "x"}, _cast(), [],
+                                    "2026-12-21T10:00:00+08:00", caster="项咏", intent="换工作",
+                                    mode="事业")
+    assert "【模式】事业（career）" in msgs_career[1]["content"]
+    sys_career = msgs_career[0]["content"]
+    assert "非交易" in sys_career and "不替代专业意见" in sys_career
+    assert "事业方向" in sys_career
+    assert "规则与退出条件" not in sys_career
+    # 校验按 profile：交易模式拒绝交易指令；非交易模式不套用交易专属禁词；通用承诺禁词都拒绝
+    data_buy = valid_ai_data(reading="建议买入")
+    assert not ai.validate_output(data_buy, [], mode="trade")[0]
+    assert ai.validate_output(data_buy, [], mode="career")[0]
+    data_promise = valid_ai_data(reading="卦象保证成功")
+    assert not ai.validate_output(data_promise, [], mode="career")[0]
+    assert not ai.validate_output(data_promise, [], mode="trade")[0]

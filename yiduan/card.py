@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import hexagram
+from . import hexagram, modes
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_QUESTIONS_PATH = BASE_DIR / "config" / "questions.json"
@@ -66,6 +66,11 @@ def render_card(record: dict, template: dict | None = None) -> str:
     lines = []
     lines.append(f"【YiDuan · 决策参考】{record.get('record_id', '')}")
     lines.append(f"时间：{record.get('created_at', '')} · 来源：{record.get('source', '')}")
+    try:
+        mode_info = modes.info(record.get("mode") or "trade")
+    except ValueError:
+        mode_info = modes.info("trade")
+    lines.append(f"模式：{mode_info['label']}（{mode_info['key']}）")
     caster = record.get("caster") or ""
     intent = record.get("intent") or ""
     matter = record.get("matter") or record.get("question", "")
@@ -146,7 +151,7 @@ def render_card(record: dict, template: dict | None = None) -> str:
             lines.extend(f"{i}. {q}" for i, q in enumerate(qs, 1))
 
     lines.append(_section("提示"))
-    lines.append(DISCLAIMER)
+    lines.append(str(mode_info.get("disclaimer") or DISCLAIMER))
     rid = record.get("record_id", "")
     lines.append(f"记录：{rid}（/看 {rid} 回看；/标记 {rid} 有用|没用 [备注]）")
     return "\n".join(lines)

@@ -249,3 +249,42 @@ def test_list_show_mark_review(settings, store):
     assert "标记只能" in flows.handle("1", "u", f"/标记 {rid} 随便")[0]
     rv = flows.handle("1", "u", "/复盘 14")[0]
     assert "复盘" in rv and "描述统计" in rv
+
+
+def test_preamble_with_mode(settings, store):
+    flows = _flows(settings, store)
+    text = "模式：事业\n" + PREAMBLE.replace("加仓 BTC 多单", "换一份新工作").replace("现在追多合适吗？", "接受这份新 offer 是否合宜？")
+    prep = flows.handle("1", "u", text)[0]
+    assert "模式：事业（career）" in prep and "待确认" in prep
+    card = flows.handle("1", "u", "确认")[0]
+    rec = store.list(limit=1)[0]
+    assert rec["mode"] == "career" and rec["preamble"].startswith("模式：事业；")
+    assert "模式：事业（career）" in card and "不替代专业意见" in card
+
+
+def test_pipe_mode_and_unknown_mode(settings, store):
+    flows = _flows(settings, store)
+    prep = flows.handle("1", "u", "/占 事业 | 项咏 | 换工作 | 现在接受新 offer 是否合宜？")[0]
+    assert "模式：事业（career）" in prep
+    flows.handle("1", "u", "确认")
+    assert store.list(limit=1)[0]["mode"] == "career"
+    prep2 = flows.handle("1", "u", "/占 学习 | 项咏 | 报课 | 报这门课是否合宜？ | 每周可投入 8 小时")[0]
+    assert "模式：学习（study）" in prep2 and "现状：每周可投入 8 小时" in prep2
+    flows.handle("1", "u", "取消")
+    bad = flows.handle("1", "u", "/占 模式：玄学 | 项咏 | 换工作 | 现在换工作是否合宜？")[0]
+    assert "模式错误" in bad and "可用模式" in bad
+    bad2 = flows.handle("1", "u", "/占 玄学 | 项咏 | 换工作 | 现在换工作是否合宜？ | 现状")[0]
+    assert "模式错误" in bad2 and "可用模式" in bad2
+
+
+def test_pre_review_draft_with_mode(settings, store):
+    settings.pre_review_enabled = True
+    draft = {"status": "ok", "model": "bonsai-2-27b", "latency_ms": 1200,
+             "draft": {"mode": "career", "caster": "项咏", "intent": "换一份新工作",
+                       "matter": "现在接受这份新 offer 是否合宜？", "status": "现职三年"},
+             "issues": [], "note": "", "error": ""}
+    flows = Flows(store, settings, pre_review_fn=lambda text: draft)
+    reply = flows.handle("1", "u", "我在纠结要不要跳槽，这家新公司值得去吗？")[0]
+    assert "模式：事业（career）" in reply
+    flows.handle("1", "u", "确认")
+    assert store.list(limit=1)[0]["mode"] == "career"
