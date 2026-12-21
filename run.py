@@ -14,7 +14,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from yiduan import __version__, ai, card, casting, engine, notes as notes_mod, review, usage  # noqa: E402
+from yiduan import __version__, ai, card, casting, engine, notes as notes_mod, precheck, review, usage  # noqa: E402
 from yiduan.config import Settings  # noqa: E402
 from yiduan.record import RecordStore  # noqa: E402
 
@@ -38,7 +38,7 @@ def cmd_cast(args, settings: Settings) -> int:
         result = engine.cast_session(
             store, settings, args.question, template=args.template, seed=seed,
             left_counts=left_counts, use_ai=use_ai, source="cli",
-            caster=caster, intent=args.intent,
+            caster=caster, intent=args.intent, status=args.status,
         )
     except usage.CastRefused as exc:
         print(f"【不予起卦】{exc.message}", file=sys.stderr)
@@ -142,6 +142,35 @@ def cmd_review(args, settings: Settings) -> int:
     return 0
 
 
+def cmd_precheck(args, settings: Settings) -> int:
+    caster = args.caster if args.caster is not None else settings.caster_default
+    res = precheck.pre_review(args.text, caster_default=caster, settings=settings)
+    if res.get("status") == "refused":
+        print(f"【不予起卦】{res.get('error') or '不符合用占规范'}", file=sys.stderr)
+        return 1
+    draft = res.get("draft") or {}
+    print(f"status: {res.get('status')} · model: {res.get('model') or '-'} · "
+          f"latency: {res.get('latency_ms')}ms")
+    if draft:
+        print(f"占问者：{draft.get('caster') or '（缺）'}")
+        print(f"准备进行：{draft.get('intent') or '（缺）'}")
+        print(f"占问事项：{draft.get('matter') or '（缺）'}")
+        if draft.get("status"):
+            print(f"现状：{draft['status']}")
+    issues = res.get("issues") or []
+    print("预审提示：")
+    for issue in issues:
+        print(f"- {issue}")
+    if not issues:
+        print("- 无")
+    if res.get("note"):
+        print(f"说明：{res['note']}")
+    if res.get("error"):
+        print(f"错误：{res['error']}", file=sys.stderr)
+    print("（仅草稿，未起卦；请核对后按占前告发送并确认）")
+    return 0 if res.get("status") == "ok" else 1
+
+
 def cmd_rules(args, settings: Settings) -> int:
     urules = usage.load_rules(settings.usage_rules_path)
     store = _store(settings)
@@ -188,14 +217,26 @@ def cmd_doctor(args, settings: Settings) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"db: FAIL {exc}")
         ok = False
-    cfg = ai.load_ai_config(settings.ai_config_path)
-    h = ai.health(cfg)
-    if h.get("ok"):
-        print(f"AIService: OK {h.get('endpoint')}")
-    else:
-        print(f"AIService: 不可达 {h.get('endpoint')}（{str(h.get('error'))[:100]}）")
-        print("  启动：python3 AIService/aiserver.py --config ~/.config/bot/aiservice.json")
-    print(f"ai_enabled: {settings.ai_enabled}")
+    ai_cfg = ai.load_ai_config(settings.ai_config_path)
+    provider = settings.ai_provider or ai.resolve_provider(ai_cfg)
+    print(f"ai_provider: {provider}（环境变量 YIDUAN_AI_PROVIDER 优先；aiservice|local|auto）")
+    if provider in ("aiservice", "auto"):
+        h = ai.health(ai_cfg)
+        if h.get("ok"):
+            print(f"AIService: OK {h.get('endpoint')}")
+        else:
+            print(f"AIService: 不可达 {h.get('endpoint')}（{str(h.get('error'))[:100]}）")
+            print("  启动：python3 AIService/aiserver.py --config ~/.config/bot/aiservice.json")
+            if provider == "aiservice":
+                print("  正式解读依赖 AIService（未启动时仅回退模板卡）")
+                ok = False
+    if provider in ("local", "auto") or settings.pre_review_enabled:
+        lh = ai.local_health(ai_cfg)
+        if lh.get("ok"):
+            print(f"LocalModel(Bonsai): 运行中 {lh.get('endpoint')}")
+        else:
+            print(f"LocalModel(Bonsai): 未运行 {lh.get('endpoint')}（预审/本地解读首次调用会自动启动，约 20s）")
+    print(f"ai_enabled: {settings.ai_enabled} · pre_review_enabled: {settings.pre_review_enabled}")
     return 0 if ok else 1
 
 
@@ -207,6 +248,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("-q", "--question", "--matter", dest="question", required=True)
     c.add_argument("--caster", default=None, help="占问者（默认取 YIDUAN_CASTER）")
     c.add_argument("--intent", required=True, help="准备进行（如：加仓 BTC 多单）")
+    c.add_argument("--status", default="", help="现状（可选，事实摘要 ≤120 字，如：持有 BTC 多单、浮盈中、未破规则）")
     c.add_argument("-t", "--template", default="free")
     c.add_argument("--seed", default=None)
     c.add_argument("--left-counts", default=None, help="调试/向量：三变左束本数，如 8,16,6")
@@ -244,6 +286,11 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("review", help="复盘（描述统计）")
     r.add_argument("--since", default=None, help="如 14d")
     r.set_defaults(func=cmd_review)
+
+    pc = sub.add_parser("precheck", help="本地模型预审/整理自然语言 → 占前告草稿（不调网络 API）")
+    pc.add_argument("text")
+    pc.add_argument("--caster", default=None)
+    pc.set_defaults(func=cmd_precheck)
 
     ru = sub.add_parser("rules", help="查看用占规范与当前额度")
     ru.set_defaults(func=cmd_rules)

@@ -69,11 +69,16 @@ def render_card(record: dict, template: dict | None = None) -> str:
     caster = record.get("caster") or ""
     intent = record.get("intent") or ""
     matter = record.get("matter") or record.get("question", "")
+    status_note = record.get("status_note") or ""
     if caster or intent:
         lines.append(f"【占前告】占问者：{caster or '-'}；准备进行：{intent or '-'}")
         lines.append(f"占问事项：{matter}")
+        if status_note:
+            lines.append(f"现状：{status_note}")
     else:
         lines.append(f"问题：{matter}")
+        if status_note:
+            lines.append(f"现状：{status_note}")
     tpl_label = record.get("template_label") or template.get("label") or record.get("template", "")
     lines.append(f"模板：{record.get('template', '')}（{tpl_label}）")
 

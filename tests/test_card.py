@@ -13,7 +13,8 @@ def _record(**kw):
         "caster": "项咏",
         "intent": "加仓 BTC 多单",
         "matter": "现在追多合适吗？",
-        "preamble": "占问者：项咏；准备进行：加仓 BTC 多单；占问事项：现在追多合适吗？",
+        "status_note": "持有 BTC 多单、浮盈中、未破规则",
+        "preamble": "占问者：项咏；准备进行：加仓 BTC 多单；占问事项：现在追多合适吗？；现状：持有 BTC 多单、浮盈中、未破规则",
         "source": "cli",
         "ben_gua": "乾为天",
         "change_gua": "火天大有",
@@ -44,7 +45,8 @@ def test_render_card_ok():
     tpl = card.load_questions()["templates"]["open_timing"]
     text = card.render_card(_record(), tpl)
     for token in ("【YiDuan · 决策参考】", "【占前告】占问者：项咏；准备进行：加仓 BTC 多单",
-                  "占问事项：现在追多合适吗？", "本卦：乾为天", "动爻：九五", "之卦：火天大有",
+                  "占问事项：现在追多合适吗？", "现状：持有 BTC 多单、浮盈中、未破规则",
+                  "本卦：乾为天", "动爻：九五", "之卦：火天大有",
                   "上九 ━━━━━━", "九五 ━━━━━━  ← 动", "n-abc12345", "倾向：宜守",
                   "风险A", "反思问题：", "1. 问题1", "引用（自录断辞）", card.DISCLAIMER,
                   "/标记 r-20261220-100000-aaaa"):

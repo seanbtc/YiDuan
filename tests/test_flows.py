@@ -112,6 +112,108 @@ def test_with_ai(settings, store):
     assert len(cli.calls) == 1
 
 
+def test_pre_review_draft_flow(settings, store):
+    settings.pre_review_enabled = True
+    draft = {"status": "ok", "model": "bonsai-2-27b", "latency_ms": 1200,
+             "draft": {"caster": "项咏", "intent": "加仓 BTC 多单", "matter": "现在追多是否合宜？"},
+             "issues": ["规则预审：含涨跌预测"], "note": "已合并为一问", "error": ""}
+    flows = Flows(store, settings, pre_review_fn=lambda text: draft)
+    reply = flows.handle("1", "u", "我想追多，能涨到 12 万吗？")[0]
+    assert "【占前告草稿 · 本地预审】" in reply and "现在追多是否合宜？" in reply
+    assert "规则预审" in reply and "含涨跌预测" in reply and "确认" in reply
+    assert store.list(limit=5) == []
+    cast = flows.handle("1", "u", "确认")[0]
+    assert "【YiDuan · 决策参考】" in cast
+    rec = store.list(limit=1)[0]
+    assert rec["matter"] == "现在追多是否合宜？" and rec["intent"] == "加仓 BTC 多单"
+    assert rec["source"] == "telegram"
+
+
+def test_preamble_status_line_and_pipe(settings, store):
+    flows = _flows(settings, store)
+    text = PREAMBLE + "\n现状：持有 BTC 多单、浮盈中、未破规则"
+    prep = flows.handle("1", "u", text)[0]
+    assert "待确认" in prep and "现状：持有 BTC 多单、浮盈中、未破规则" in prep
+    card = flows.handle("1", "u", "确认")[0]
+    rec = store.list(limit=1)[0]
+    assert rec["status_note"] == "持有 BTC 多单、浮盈中、未破规则"
+    assert "现状：持有 BTC 多单、浮盈中、未破规则" in card
+    # 命令 4 字段（现状可选）
+    prep2 = flows.handle("1", "u", "/占 项咏 | 减仓 | 要不要先减一半？ | 持有 BTC 多单、浮盈中")[0]
+    assert "待确认" in prep2 and "现状：持有 BTC 多单、浮盈中" in prep2
+    flows.handle("1", "u", "确认")
+    assert store.list(limit=1)[0]["status_note"] == "持有 BTC 多单、浮盈中"
+
+
+def test_pre_review_draft_with_status(settings, store):
+    settings.pre_review_enabled = True
+    draft = {"status": "ok", "model": "bonsai-2-27b", "latency_ms": 1200,
+             "draft": {"caster": "项咏", "intent": "加仓 BTC 多单", "matter": "现在追多是否合宜？",
+                       "status": "持有 BTC 多单、浮盈中"},
+             "issues": [], "note": "", "error": ""}
+    flows = Flows(store, settings, pre_review_fn=lambda text: draft)
+    reply = flows.handle("1", "u", "我持有 BTC 多单浮盈中，现在追多合适吗？")[0]
+    assert "占前告草稿" in reply and "现状：持有 BTC 多单、浮盈中" in reply
+    flows.handle("1", "u", "确认")
+    assert store.list(limit=1)[0]["status_note"] == "持有 BTC 多单、浮盈中"
+
+
+def test_pre_review_refused_banned_in_flows(settings, store):
+    settings.pre_review_enabled = True
+    refused = {"status": "refused", "draft": {}, "issues": ["规则预审：含「梭哈」"],
+               "note": "", "error": "含「梭哈」：属戏占/不义/非正之事，按「不诚不占、不疑不占、不义不占」不予起卦。"}
+    flows = Flows(store, settings, pre_review_fn=lambda text: refused)
+    reply = flows.handle("1", "u", "我想梭哈一把合适吗？")[0]
+    assert "不予起卦" in reply and "不义不占" in reply
+    assert store.list(limit=5) == []
+
+
+def test_pre_review_incomplete_and_unavailable(settings, store):
+    settings.pre_review_enabled = True
+    inc = {"status": "incomplete", "draft": {"caster": "项咏", "intent": "", "matter": ""},
+           "issues": [], "note": "", "error": "缺要素"}
+    flows = Flows(store, settings, pre_review_fn=lambda text: inc)
+    reply = flows.handle("1", "u", "这合适吗？")[0]
+    assert "不完整" in reply and "占前告" in reply
+    unavailable = {"status": "unavailable", "draft": {}, "issues": [], "note": "",
+                   "error": "Bonsai 未启动"}
+    flows2 = Flows(store, settings, pre_review_fn=lambda text: unavailable)
+    reply2 = flows2.handle("1", "u", "这合适吗？")[0]
+    assert "未能完成" in reply2 and "占前告" in reply2
+
+
+def test_pre_review_refused_by_rules(settings, store):
+    settings.pre_review_enabled = True
+    draft = {"status": "ok", "model": "bonsai", "latency_ms": 10,
+             "draft": {"caster": "项咏", "intent": "梭哈一把", "matter": "现在追多是否合宜？"},
+             "issues": [], "note": "", "error": ""}
+    flows = Flows(store, settings, pre_review_fn=lambda text: draft)
+    reply = flows.handle("1", "u", "梭哈一把行吗？")[0]
+    assert "不予起卦" in reply and "不义不占" in reply
+    assert store.list(limit=5) == []
+
+
+def test_slash_organize_and_template_plain_text(settings, store):
+    settings.pre_review_enabled = True
+    draft = {"status": "ok", "model": "bonsai", "latency_ms": 10,
+             "draft": {"caster": "项咏", "intent": "加仓 BTC 多单", "matter": "现在追多是否合宜？"},
+             "issues": [], "note": "", "error": ""}
+    flows = Flows(store, settings, pre_review_fn=lambda text: draft)
+    assert "本地模型" in flows.handle("1", "u", "/整理")[0]
+    assert "占前告草稿" in flows.handle("1", "u", "/整理 我想追多合适吗？")[0]
+    flows.handle("1", "u", "取消")
+    reply = flows.handle("1", "u", "/开仓 我想追多合适吗？")[0]
+    assert "占前告草稿" in reply and "open_timing" in reply
+    assert "模板：open_timing（开仓时机）" in flows.handle("1", "u", "确认")[0]
+
+
+def test_plain_text_pre_review_disabled_guides(settings, store):
+    settings.pre_review_enabled = False
+    flows = _flows(settings, store)
+    reply = flows.handle("1", "u", "现在追多合适吗？")[0]
+    assert "占前告" in reply and store.list(limit=5) == []
+
+
 def test_help_templates_rules(settings, store):
     flows = _flows(settings, store)
     help_text = flows.handle("1", "u", "/帮助")[0]

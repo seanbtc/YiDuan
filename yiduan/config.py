@@ -46,6 +46,8 @@ class Settings:
     allowed_users: set[str] = field(default_factory=set)
     caster_default: str = ""
     ai_enabled: bool = True
+    ai_provider: str = ""
+    pre_review_enabled: bool = True
     env_loaded: int = 0
 
     def __post_init__(self):
@@ -69,11 +71,14 @@ class Settings:
         base = Path(base_dir or os.getenv("YIDUAN_BASE_DIR") or BASE_DIR)
         env_loaded = load_env_file(base / ".env")
         ai_enabled = str(os.getenv("YIDUAN_AI_ENABLED", "1")).strip().lower() not in ("0", "false", "no", "off")
+        pre_review = str(os.getenv("YIDUAN_PRE_REVIEW", "1")).strip().lower() not in ("0", "false", "no", "off")
         return cls(
             base_dir=base,
             bot_token=str(os.getenv("YIDUAN_BOT_TOKEN") or "").strip(),
             allowed_users=_split_users(os.getenv("YIDUAN_ALLOWED_USERS") or ""),
             caster_default=str(os.getenv("YIDUAN_CASTER") or "").strip(),
             ai_enabled=ai_enabled,
+            ai_provider=str(os.getenv("YIDUAN_AI_PROVIDER") or "").strip().lower(),
+            pre_review_enabled=pre_review,
             env_loaded=env_loaded,
         )

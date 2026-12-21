@@ -4,14 +4,17 @@
   "frozen_at": "2026-12-20",
   "preamble": {
     "required_fields": ["caster", "intent", "matter"],
+    "optional_fields": ["status"],
     "labels": {
       "caster": "占问者",
       "intent": "准备进行",
-      "matter": "占问事项"
+      "matter": "占问事项",
+      "status": "现状"
     },
     "format": "占问者：{caster}；准备进行：{intent}；占问事项：{matter}",
-    "min_lengths": {"caster": 1, "intent": 2, "matter": 4},
-    "max_lengths": {"caster": 40, "intent": 120, "matter": 300}
+    "status_format": "占问者：{caster}；准备进行：{intent}；占问事项：{matter}；现状：{status}",
+    "min_lengths": {"caster": 1, "intent": 2, "matter": 4, "status": 0},
+    "max_lengths": {"caster": 40, "intent": 120, "matter": 300, "status": 120}
   },
   "one_matter": {
     "max_question_marks": 1

@@ -21,7 +21,7 @@ DEFAULT_JSONL_PATH = BASE_DIR / "runtime" / "records.jsonl"
 
 _COLUMNS = [
     "record_id", "created_at", "question", "question_norm", "template", "template_label",
-    "caster", "intent", "matter", "preamble", "usage_rules_version", "usage_rules_sha256",
+    "caster", "intent", "matter", "status_note", "preamble", "usage_rules_version", "usage_rules_sha256",
     "method", "rules_version", "rules_sha256", "seed", "left_counts",
     "upper", "lower", "moving_line", "moving_line_title", "ben_gua", "change_gua",
     "ben_lines", "change_lines", "change_line_title",
@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS records (
     caster TEXT,
     intent TEXT,
     matter TEXT,
+    status_note TEXT,
     preamble TEXT,
     usage_rules_version TEXT,
     usage_rules_sha256 TEXT,
@@ -99,7 +100,8 @@ class RecordStore:
     def _migrate(self) -> None:
         """旧库补列（v0.1 记录库 → 用占规范字段）。"""
         existing = {row["name"] for row in self.conn.execute("PRAGMA table_info(records)").fetchall()}
-        for col in ("caster", "intent", "matter", "preamble", "usage_rules_version", "usage_rules_sha256"):
+        for col in ("caster", "intent", "matter", "status_note", "preamble",
+                    "usage_rules_version", "usage_rules_sha256"):
             if col not in existing:
                 self.conn.execute(f"ALTER TABLE records ADD COLUMN {col} TEXT")
 
@@ -169,7 +171,7 @@ class RecordStore:
             cutoff = (created - timedelta(hours=24)).isoformat(timespec="seconds")
             row = self.conn.execute(
                 "SELECT record_id FROM records WHERE question_norm=? AND created_at>=? "
-                "AND created_at<=? ORDER BY created_at DESC LIMIT 1",
+                "AND created_at<=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 (rec["question_norm"], cutoff, rec["created_at"]),
             ).fetchone()
             if row is not None:
@@ -201,7 +203,7 @@ class RecordStore:
         escaped = rid.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         rows = self.conn.execute(
             "SELECT * FROM records WHERE record_id LIKE ? ESCAPE '\\' "
-            "ORDER BY created_at DESC LIMIT 3",
+            "ORDER BY created_at DESC, rowid DESC LIMIT 3",
             (escaped + "%",),
         ).fetchall()
         if len(rows) == 1:
@@ -218,12 +220,12 @@ class RecordStore:
                 timespec="seconds"
             )
             rows = self.conn.execute(
-                "SELECT * FROM records WHERE created_at>=? ORDER BY created_at DESC LIMIT ?",
+                "SELECT * FROM records WHERE created_at>=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
                 (cutoff, limit),
             ).fetchall()
         else:
             rows = self.conn.execute(
-                "SELECT * FROM records ORDER BY created_at DESC LIMIT ?", (limit,)
+                "SELECT * FROM records ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
             ).fetchall()
         return [self._decode_row(r) for r in rows]
 
@@ -233,12 +235,12 @@ class RecordStore:
                 timespec="seconds"
             )
             rows = self.conn.execute(
-                "SELECT * FROM records WHERE created_at>=? ORDER BY created_at ASC",
+                "SELECT * FROM records WHERE created_at>=? ORDER BY created_at ASC, rowid ASC",
                 (cutoff,),
             ).fetchall()
         else:
             rows = self.conn.execute(
-                "SELECT * FROM records ORDER BY created_at ASC"
+                "SELECT * FROM records ORDER BY created_at ASC, rowid ASC"
             ).fetchall()
         return [self._decode_row(r) for r in rows]
 

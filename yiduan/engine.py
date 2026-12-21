@@ -10,14 +10,16 @@ from . import ai, card, casting, notes as notes_mod, usage
 def cast_session(store, settings, question: str, template: str = "free", seed=None,
                  left_counts=None, use_ai: bool | None = None, source: str = "cli",
                  chat_id=None, user_id=None, ai_client=None,
-                 caster: str | None = None, intent: str | None = None) -> dict:
+                 caster: str | None = None, intent: str | None = None,
+                 status: str | None = None) -> dict:
     matter = str(question or "").strip()
     caster_v = str(caster if caster is not None else (settings.caster_default or "")).strip()
     intent_v = str(intent or "").strip()
+    status_v = str(status or "").strip()
 
     urules = usage.load_rules(settings.usage_rules_path)
-    usage.check_allowed(store, urules, caster_v, intent_v, matter)  # 不通过抛 CastRefused
-    preamble = usage.format_preamble(urules, caster_v, intent_v, matter)
+    usage.check_allowed(store, urules, caster_v, intent_v, matter, status=status_v)  # 不通过抛 CastRefused
+    preamble = usage.format_preamble(urules, caster_v, intent_v, matter, status_v)
 
     rules = casting.load_rules(settings.rules_path)
     qcfg = card.load_questions(settings.questions_path)
@@ -34,7 +36,8 @@ def cast_session(store, settings, question: str, template: str = "free", seed=No
         ai_cfg = ai.load_ai_config(settings.ai_config_path)
         ai_res = ai.interpret(
             matter, tpl, cast_result, hits, client=ai_client, ai_config=ai_cfg,
-            caster=caster_v, intent=intent_v,
+            caster=caster_v, intent=intent_v, status=status_v,
+            provider=(settings.ai_provider or None),
         )
     else:
         ai_res = {
@@ -50,6 +53,7 @@ def cast_session(store, settings, question: str, template: str = "free", seed=No
         "caster": caster_v,
         "intent": intent_v,
         "matter": matter,
+        "status_note": status_v,
         "preamble": preamble,
         "usage_rules_version": urules.get("version"),
         "usage_rules_sha256": usage.rules_sha256(urules),

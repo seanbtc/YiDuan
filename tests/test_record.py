@@ -83,7 +83,7 @@ def test_migrate_adds_usage_columns(tmp_path):
     st = RecordStore(db, tmp_path / "old.jsonl")
     try:
         cols = {row[1] for row in st.conn.execute("PRAGMA table_info(records)").fetchall()}
-        assert {"caster", "intent", "matter", "preamble",
+        assert {"caster", "intent", "matter", "status_note", "preamble",
                 "usage_rules_version", "usage_rules_sha256"} <= cols
     finally:
         st.close()

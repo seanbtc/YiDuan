@@ -30,6 +30,16 @@ def test_cast_session_no_ai_with_notes(settings, store):
     assert store.get(rec["record_id"])["ben_gua"] == "乾为天"
 
 
+def test_cast_session_status_note(settings, store):
+    res = engine.cast_session(store, settings, "现在追多合适吗？", left_counts=[1, 1, 5],
+                              caster=CASTER, intent=INTENT,
+                              status="持有 BTC 多单、浮盈中、未破规则")
+    rec = res["record"]
+    assert rec["status_note"] == "持有 BTC 多单、浮盈中、未破规则"
+    assert rec["preamble"].endswith("；现状：持有 BTC 多单、浮盈中、未破规则")
+    assert "现状：持有 BTC 多单、浮盈中、未破规则" in res["card"]
+
+
 def test_cast_session_ai_ok(settings, store):
     settings.ai_enabled = True
     cli = FakeAIClient(ai_ok_response())
@@ -44,6 +54,7 @@ def test_cast_session_ai_ok(settings, store):
     user_msg = cli.calls[0]["messages"][1]["content"]
     assert "【占前告】占问者：项咏；准备进行：加仓 BTC 多单" in user_msg
     assert "【占问事项】测试 AI" in user_msg
+    assert "【现状】（未填写）" in user_msg
 
 
 def test_cast_session_ai_rejected_fallback(settings, store):

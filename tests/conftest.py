@@ -40,6 +40,7 @@ def _make_settings(base: Path, usage_rules_path: Path, ai_enabled: bool = False)
         ai_config_path=BASE_DIR / "config" / "ai.json",
         caster_default="项咏",
         ai_enabled=ai_enabled,
+        pre_review_enabled=False,
     )
 
 

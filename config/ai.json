@@ -1,11 +1,20 @@
 {
   "enabled": true,
+  "provider": "aiservice",
   "purpose": "default",
   "project": "YiDuan",
   "temperature": 0.35,
   "max_tokens": 2048,
   "timeout_seconds": 90,
-  "prompt_version": "yiduan-interpret-v2",
+  "prompt_version": "yiduan-interpret-v4",
   "endpoint_env": "YIDUAN_AISERVICE_URL",
-  "default_endpoint": "http://127.0.0.1:5010"
+  "default_endpoint": "http://127.0.0.1:5010",
+  "local": {
+    "endpoint": "http://127.0.0.1:8080",
+    "model": "bonsai",
+    "max_tokens": 2048,
+    "timeout_seconds": 300,
+    "auto_start": true,
+    "manage_bin": "~/.local/bin/localmodel"
+  }
 }

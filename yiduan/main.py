@@ -66,7 +66,12 @@ def handle_update(flows: Flows, telegram: TelegramClient, update: dict, allowed:
         telegram.send_message(info["chat_id"], "目前只支持文字消息：直接发问题，或 /帮助 查看用法。")
         return
     log.info("消息 [%s]: %s", info["user_id"], info["text"][:80])
-    replies = flows.handle(info["chat_id"], info["user_id"], info["text"])
+    try:
+        replies = flows.handle(info["chat_id"], info["user_id"], info["text"])
+    except Exception:  # noqa: BLE001
+        log.exception("处理消息失败")
+        telegram.send_message(info["chat_id"], "处理失败，请稍后重试，或发 /帮助 查看用法。")
+        return
     send_replies(telegram, info["chat_id"], replies)
 
 
@@ -117,15 +122,28 @@ def run_check(settings: Settings) -> int:
         print(f"[check] 数据库：失败 {exc}")
         ok = False
     try:
-        cfg = ai.load_ai_config(settings.ai_config_path)
-        h = ai.health(cfg)
-        if h.get("ok"):
-            print(f"[check] AIService：OK {h.get('endpoint')}")
-        else:
-            print(f"[check] AIService：不可达 {h.get('endpoint')}（{str(h.get('error'))[:120]}）")
-            print("[check]   启动：python3 AIService/aiserver.py --config ~/.config/bot/aiservice.json")
+        ai_cfg = ai.load_ai_config(settings.ai_config_path)
+        provider = settings.ai_provider or ai.resolve_provider(ai_cfg)
+        print(f"[check] AI 提供方：{provider}（YIDUAN_AI_PROVIDER）")
+        if provider in ("aiservice", "auto"):
+            h = ai.health(ai_cfg)
+            if h.get("ok"):
+                print(f"[check] AIService：OK {h.get('endpoint')}")
+            else:
+                print(f"[check] AIService：不可达 {h.get('endpoint')}（{str(h.get('error'))[:120]}）")
+                print("[check]   启动：python3 AIService/aiserver.py --config ~/.config/bot/aiservice.json")
+                if provider == "aiservice":
+                    print("[check]   正式解读依赖 AIService（未启动时仅回退模板卡）")
+                    ok = False
+        if provider in ("local", "auto") or settings.pre_review_enabled:
+            lh = ai.local_health(ai_cfg)
+            if lh.get("ok"):
+                print(f"[check] LocalModel(Bonsai)：运行中 {lh.get('endpoint')}")
+            else:
+                print(f"[check] LocalModel(Bonsai)：未运行 {lh.get('endpoint')}（首次调用自动启动，约 20s）")
+        print(f"[check] 本地预审：{'开' if settings.pre_review_enabled else '关'}（本地模型整理占前告草稿）")
     except Exception as exc:  # noqa: BLE001
-        print(f"[check] AIService：检查失败 {exc}")
+        print(f"[check] AI：检查失败 {exc}")
     if settings.bot_token:
         me = TelegramClient(settings.bot_token).get_me()
         if me.get("ok"):

@@ -38,6 +38,8 @@ def test_parse_preamble_multiline_and_semicolon():
     assert usage.parse_preamble("今天天气不错") is None
     partial = usage.parse_preamble("占问者：项咏\n准备进行：加仓")
     assert "matter" not in partial
+    f3 = usage.parse_preamble("占问者：项咏\n准备进行：加仓\n占问事项：现在追多合适吗？\n现状：持有 BTC 多单、浮盈中、未破规则")
+    assert f3["status"] == "持有 BTC 多单、浮盈中、未破规则"
 
 
 def test_parse_pipe_fields():
@@ -48,6 +50,9 @@ def test_parse_pipe_fields():
 def test_format_preamble():
     text = usage.format_preamble(_rules(), "项咏", "加仓 BTC 多单", "现在追多合适吗？")
     assert text == "占问者：项咏；准备进行：加仓 BTC 多单；占问事项：现在追多合适吗？"
+    text2 = usage.format_preamble(_rules(), "项咏", "加仓 BTC 多单", "现在追多合适吗？",
+                                  status="持有 BTC 多单、浮盈中")
+    assert text2.endswith("；现状：持有 BTC 多单、浮盈中")
 
 
 def test_validate_fields_errors():
@@ -67,6 +72,13 @@ def test_validate_fields_errors():
     with pytest.raises(usage.CastRefused) as e:
         usage.validate_fields(rules, "项咏", "加仓", "追多吗？还是再等等？")
     assert e.value.code == "one_matter" and "一事一占" in e.value.message
+    with pytest.raises(usage.CastRefused) as e:
+        usage.validate_fields(rules, "项咏", "加仓", "现在追多合适吗？", status="字" * 121)
+    assert e.value.code == "preamble_long" and "现状" in e.value.message
+    with pytest.raises(usage.CastRefused) as e:
+        usage.validate_fields(rules, "项咏", "加仓", "现在追多合适吗？", status="已梭哈")
+    assert e.value.code == "banned_topic"
+    usage.validate_fields(rules, "项咏", "加仓", "现在追多合适吗？", status="持有 BTC 多单、浮盈中")
 
 
 def test_quiet_hours(strict_store):

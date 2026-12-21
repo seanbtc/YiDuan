@@ -63,6 +63,16 @@ def test_cli_refused_banned(monkeypatch, settings, capsys):
     assert "【不予起卦】" in err and "不义不占" in err
 
 
+def test_cli_cast_status_note(monkeypatch, settings, capsys):
+    _patch_settings(monkeypatch, settings)
+    assert cli.main(["cast", "-q", "现在追多合适吗？", "--intent", "加仓 BTC 多单",
+                     "--status", "持有 BTC 多单、浮盈中、未破规则",
+                     "--left-counts", "1,1,5", "--no-ai", "--json"]) == 0
+    rec = json.loads(capsys.readouterr().out)
+    assert rec["status_note"] == "持有 BTC 多单、浮盈中、未破规则"
+    assert rec["preamble"].endswith("；现状：持有 BTC 多单、浮盈中、未破规则")
+
+
 def test_cli_notes(monkeypatch, settings, capsys):
     _patch_settings(monkeypatch, settings)
     assert cli.main(["notes", "add", "--gua", "乾为天", "--line", "5",
@@ -112,7 +122,54 @@ def test_cli_doctor(monkeypatch, settings, capsys):
     _patch_settings(monkeypatch, settings)
     monkeypatch.setattr(cli.ai, "health", lambda cfg=None, timeout=3.0: {
         "ok": False, "endpoint": "http://127.0.0.1:5010", "error": "refused"})
-    assert cli.main(["doctor"]) == 0
+    # provider=aiservice 且 AIService 不可达 → 自检失败（正式解读依赖它）
+    assert cli.main(["doctor"]) == 1
     out = capsys.readouterr().out
     assert "rules: v1" in out and "usage_rules: v1" in out
     assert "caster_default: 项咏" in out and "AIService: 不可达" in out and "notes:" in out
+    assert "ai_provider: aiservice" in out and "正式解读依赖 AIService" in out
+
+
+def test_cli_doctor_ok_with_aiservice(monkeypatch, settings, capsys):
+    _patch_settings(monkeypatch, settings)
+    monkeypatch.setattr(cli.ai, "health", lambda cfg=None, timeout=3.0: {
+        "ok": True, "endpoint": "http://127.0.0.1:5010"})
+    assert cli.main(["doctor"]) == 0
+    assert "AIService: OK" in capsys.readouterr().out
+
+
+def test_cli_doctor_local_provider(monkeypatch, settings, capsys):
+    settings.ai_provider = "local"
+    _patch_settings(monkeypatch, settings)
+    monkeypatch.setattr(cli.ai, "local_health", lambda cfg=None, timeout=2.0: {
+        "ok": False, "endpoint": "http://127.0.0.1:8080", "error": "refused"})
+    assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "ai_provider: local" in out and "LocalModel(Bonsai): 未运行" in out
+
+
+def test_cli_doctor_pre_review_shows_local(monkeypatch, settings, capsys):
+    settings.ai_provider = "aiservice"
+    settings.pre_review_enabled = True
+    _patch_settings(monkeypatch, settings)
+    monkeypatch.setattr(cli.ai, "health", lambda cfg=None, timeout=3.0: {
+        "ok": True, "endpoint": "http://127.0.0.1:5010"})
+    monkeypatch.setattr(cli.ai, "local_health", lambda cfg=None, timeout=2.0: {
+        "ok": True, "endpoint": "http://127.0.0.1:8080"})
+    assert cli.main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "ai_provider: aiservice" in out and "AIService: OK" in out
+    assert "LocalModel(Bonsai): 运行中" in out and "pre_review_enabled: True" in out
+
+
+def test_cli_precheck(monkeypatch, settings, capsys):
+    _patch_settings(monkeypatch, settings)
+    monkeypatch.setattr(cli.precheck, "pre_review", lambda text, **kw: {
+        "status": "ok", "model": "bonsai-2-27b", "latency_ms": 1234,
+        "draft": {"caster": "项咏", "intent": "加仓 BTC 多单", "matter": "现在追多是否合宜？",
+                  "status": "持有 BTC 多单、浮盈中"},
+        "issues": ["规则预审：含涨跌预测"], "note": "已整理", "error": ""})
+    assert cli.main(["precheck", "我想追多"]) == 0
+    out = capsys.readouterr().out
+    assert "status: ok" in out and "占问者：项咏" in out and "现在追多是否合宜？" in out
+    assert "现状：持有 BTC 多单、浮盈中" in out and "未起卦" in out

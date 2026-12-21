@@ -22,6 +22,7 @@ _LABEL_MAP = {
     "准备进行": "intent", "准备": "intent", "事由": "intent", "将要进行": "intent", "行动": "intent",
     "占问事项": "matter", "占问": "matter", "所问事项": "matter", "所问": "matter",
     "事项": "matter", "问题": "matter",
+    "现状": "status", "当前状态": "status", "当前情况": "status", "处境": "status",
     "模板": "template",
 }
 _LABEL_RE = re.compile(
@@ -55,7 +56,7 @@ def validate_rules(rules: dict) -> None:
         raise ValueError("用占规范版本需为 v1")
     pre = rules.get("preamble") or {}
     labels = pre.get("labels") or {}
-    for key in ("caster", "intent", "matter"):
+    for key in ("caster", "intent", "matter", "status"):
         if not labels.get(key):
             raise ValueError(f"preamble.labels 缺少 {key}")
     t = rules.get("time") or {}
@@ -84,8 +85,13 @@ def parse_dt(value) -> datetime:
     return _to_bjt(dt)
 
 
-def format_preamble(rules: dict, caster: str, intent: str, matter: str) -> str:
-    tpl = (rules.get("preamble") or {}).get("format") or "占问者：{caster}；准备进行：{intent}；占问事项：{matter}"
+def format_preamble(rules: dict, caster: str, intent: str, matter: str, status: str = "") -> str:
+    pre = rules.get("preamble") or {}
+    status = str(status or "").strip()
+    if status:
+        tpl = pre.get("status_format") or (pre.get("format") or "占问者：{caster}；准备进行：{intent}；占问事项：{matter}") + "；现状：{status}"
+        return tpl.format(caster=caster, intent=intent, matter=matter, status=status)
+    tpl = pre.get("format") or "占问者：{caster}；准备进行：{intent}；占问事项：{matter}"
     return tpl.format(caster=caster, intent=intent, matter=matter)
 
 
@@ -111,13 +117,13 @@ def parse_pipe_fields(arg: str) -> list[str]:
     return [x.strip() for x in re.split(r"[|｜]", str(arg or ""))]
 
 
-def validate_fields(rules: dict, caster: str, intent: str, matter: str) -> None:
+def validate_fields(rules: dict, caster: str, intent: str, matter: str, status: str = "") -> None:
     pre = rules.get("preamble") or {}
     mins = pre.get("min_lengths") or {}
     maxs = pre.get("max_lengths") or {}
     labels = pre.get("labels") or {}
     values = {"caster": str(caster or "").strip(), "intent": str(intent or "").strip(),
-              "matter": str(matter or "").strip()}
+              "matter": str(matter or "").strip(), "status": str(status or "").strip()}
     for key in ("caster", "intent", "matter"):
         if not values[key]:
             raise CastRefused("preamble_missing",
@@ -128,7 +134,10 @@ def validate_fields(rules: dict, caster: str, intent: str, matter: str) -> None:
         if len(values[key]) > int(maxs.get(key, 9999)):
             raise CastRefused("preamble_long",
                               f"「{labels.get(key, key)}」过长（≤{maxs.get(key)} 字），请精简。")
-    combined = " ".join(values.values()).lower()
+    if values["status"] and len(values["status"]) > int(maxs.get("status", 120)):
+        raise CastRefused("preamble_long",
+                          f"「{labels.get('status', '现状')}」过长（≤{maxs.get('status', 120)} 字），请精简为事实摘要。")
+    combined = " ".join(v for v in values.values() if v).lower()
     for word in rules.get("banned_topics") or []:
         if str(word).lower() in combined:
             raise CastRefused("banned_topic",
@@ -197,10 +206,10 @@ def limits_status(store, rules: dict, now: datetime | None = None) -> dict:
 
 
 def check_allowed(store, rules: dict, caster: str, intent: str, matter: str,
-                  now: datetime | None = None) -> None:
+                  now: datetime | None = None, status: str = "") -> None:
     """按用占规范检查；不通过抛 CastRefused。"""
     now = _to_bjt(now) if now else now_bjt()
-    validate_fields(rules, caster, intent, matter)
+    validate_fields(rules, caster, intent, matter, status=status)
     t = rules.get("time") or {}
 
     if _in_quiet_hours(now, t.get("quiet_hours")):
@@ -264,7 +273,8 @@ def format_rules(rules: dict, status: dict | None = None) -> str:
     quiet = f"{int(qh[0]):02d}:00–{int(qh[1]):02d}:00" if qh else "关闭"
     lines = [
         f"【YiDuan · 用占规范 {rules.get('version')}】{rules.get('name', '')}",
-        f"占前告：{labels.get('caster', '占问者')}：…；{labels.get('intent', '准备进行')}：…；{labels.get('matter', '占问事项')}：…",
+        f"占前告（现状可选）：{labels.get('caster', '占问者')}：…；{labels.get('intent', '准备进行')}：…；"
+        f"{labels.get('matter', '占问事项')}：…；{labels.get('status', '现状')}：…（事实摘要，≤120 字）",
         "原则：至诚 · 不疑不占 · 不义不占 · 一事一占 · 初筮告（同一事项不重占）",
         f"次数：每日 {t.get('daily_max')} 卦 · 每周 {t.get('weekly_max')} 卦 · 每月 {t.get('monthly_max')} 卦（北京时间）",
         f"时辰：子时不占（{quiet}）",
